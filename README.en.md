@@ -22,6 +22,10 @@ Enable Web Push in the sidebar’s Notifications panel (`通知`) for reminders 
 
 Hold the microphone button to dictate, release to stop, then edit and send the transcript. Voice input uses the browser’s speech service with Chinese as the recognition language. Availability depends on the browser and system; keyboard dictation remains an alternative.
 
+## Native Mac client
+
+[Relay for Mac](desktop/README.en.md) is a native Rust application with live conversations, approvals, attachments, sharing, voice input, notifications, and document previews. Files from the current Mac are read and watched locally, bypassing the server and OSS; remote files keep the existing direct OSS transfer. It reuses registered devices and their daemons.
+
 ## Install on a device
 
 The hosted [installation and usage guide (Chinese)](https://relay.chaojibot.com/docs/) covers CLI downloads, credentials, skill installation, automatic startup, diagnostics, updates, and removal. Its source is [docs/install.md](docs/install.md). Devices do not need to build the source.

@@ -10,6 +10,7 @@ data/
 test-results/
 bin/
 server/target/
+desktop/target/
 .local/
 .releases/
 .env.*
@@ -28,3 +29,5 @@ server/target/
 .codex/
 .aws/
 playwright-report/
+
+desktop/**/__pycache__/

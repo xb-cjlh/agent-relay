@@ -1,0 +1,47 @@
+[package]
+name = "relay-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+publish = false
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+arboard = "3.6"
+time = "=0.3.44"
+md-5 = "0.10"
+include_dir = "0.7"
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui_commonmark = { version = "0.20", default-features = false, features = ["pulldown_cmark"] }
+image = { version = "0.25.5", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+libc = "0.2"
+notify = "8"
+percent-encoding = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+url = "2"
+zeroize = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = {version="0.3",default-features=false,features=["std","NSDictionary","NSString","NSData","NSError"]}
+objc2-app-kit = {version="0.3",default-features=false,features=["std","NSImage","NSBitmapImageRep","NSImageRep"]}
+objc2-web-kit = {version="0.3",default-features=false,features=["std","WKSnapshotConfiguration"]}
+wry = { version = "0.50.5", default-features = false, features = ["protocol", "os-webview", "fullscreen"] }
+mac-notification-sys = "0.6.15"
+tray-icon = "0.20"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"
