@@ -3,7 +3,7 @@ name: agent-bridge
 description: 使用 Relay CLI 发现用户各台设备的 Codex 和 Claude Code 会话、继续远程对话、取回文件及向用户发送通知。适用于跨设备 Agent 协作及用户要求的提醒；普通本地操作无需使用。
 ---
 
-使用已配置的 `relayctl` CLI；PATH 中没有命令时检查 `~/.local/bin/relayctl`，后续使用其绝对路径。CLI 未安装或未配置时，按用户指定服务端的 `/install-agent.md` 安装；默认服务端为 `https://relay.chaojibot.com`。安装仅限用户要求的设备、工具及目录。
+使用已配置的 `relayctl` CLI；PATH 中没有命令时检查 `~/.local/bin/relayctl`，后续使用其绝对路径。本 skill 的安装来源为 `https://relay.chaojibot.com`；用户指定的服务端和 CLI 当前配置优先。CLI 未安装或未配置时，读取所选服务端的 `/install-agent.md` 安装，不切回其他托管实例。安装仅限用户要求的设备、工具及目录。
 
 先让用户在 Relay 网页注册或登录自己的账号，在「账号与 SK」创建密钥。SK 统一为读写权限，只能访问所属账号，可设有效期并撤销，完整密钥只显示一次。不要替用户注册账号或索取聊天中的密码、验证码与 SK。
 

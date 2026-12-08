@@ -31,6 +31,10 @@ curl -fsSL https://relay.example.com/install.sh | bash -s -- \
 
 浏览器打开该域名，验证邮箱注册后创建 SK，用于设备注册。账号、Cookie 和 SK 均由这一 Relay 实例独立管理。
 
+安装文档、给 Agent 的说明、原始 skill 和安装脚本由服务端按公开地址生成。地址优先使用 `relay.public-origin` / `RELAY_PUBLIC_ORIGIN`，未设置时使用 `relay.auth.public-origin` / `RELAY_AUTH_PUBLIC_ORIGIN`，最后使用当前请求的协议、主机和端口。生产部署建议配置公开 HTTPS 源地址（不带路径）。多个实例无需修改源码；不同源地址的文档不会共用缓存。若只依赖请求地址且经过反向代理，需由可信代理正确转发协议，并按 Spring Boot 方式配置转发头处理。
+
+Mac 客户端在「Relay → 服务地址…」中保存实例地址。客户端切换不迁移用户数据，也不修改设备守护进程；设备需配置对应实例的 SK。CLI 0.7.6 起，`relayctl --server https://relay.example.com skill install` 会将该实例地址写入安装的 skill；安装脚本自动传递此参数。
+
 ## Java / systemd
 
 不使用 Docker 时，需要 JRE 17+；构建另需 Maven 和 Go：

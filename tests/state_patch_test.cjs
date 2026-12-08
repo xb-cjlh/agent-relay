@@ -1,0 +1,14 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const context = {window:{},structuredClone};
+for (const name of ['conversation-stream.js','state-stream.js']) vm.runInNewContext(fs.readFileSync('relayctl/static/'+name,'utf8'),context);
+const apply = (before,delta) => context.window.RelayStateStream.apply(before,delta);
+const before = {agents:[{id:'a',preview:'你好🙂'},{id:'b',preview:'keep'}],has_more:false};
+const after = apply(before,{collections:{agents:{added:[{id:'c',preview:'new'}],patches:[{id:'a',ops:[{op:'append',path:['preview'],offset:4,value:' suffix'}]}],removed_ids:['b'],order:['c','a']}},ops:[{op:'set',path:['has_more'],value:true}]});
+assert.equal(after.agents[1].preview,'你好🙂 suffix');assert.equal(after.agents[0].id,'c');assert.equal(after.has_more,true);
+assert.equal(before.agents[0].preview,'你好🙂');assert.equal(before.agents.length,2);
+assert.throws(()=>apply(before,{collections:{agents:{order:['a','a']}}}),/Invalid/);
+assert.throws(()=>apply(before,{collections:{agents:{patches:[{id:'missing',ops:[]}]}}}),/Missing/);
+assert.throws(()=>apply(before,{collections:{__proto__:{order:[]}},ops:[{op:'set',path:['__proto__'],value:{}}]}),/Invalid/);
+console.log('state patch: field deltas, emoji, reordering, deletion, baseline integrity and invalid patches passed');

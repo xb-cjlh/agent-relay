@@ -149,7 +149,7 @@ func (t *Task) runClaudeApprovals(cwd string, writable bool) (M, error) {
 	if mode == "" {
 		mode = "device"
 	}
-	args := commandFor(obj(t.job["agent"]), writable, mode)
+	args := commandFor(obj(t.job["agent"]), writable, mode, str(obj(t.job["payload"])["model"]))
 	if mode != "ask" {
 		args = append(args, "--input-format", "stream-json")
 	}

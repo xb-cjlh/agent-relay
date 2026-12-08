@@ -310,14 +310,24 @@ final class Store {
         if (!Set.of("codex","claude").contains(kind)) throw new ApiException("kind 必须是 codex 或 claude");
         if (!allowedCwd(cwd,device)) throw new ApiException(409,"会话工作目录必须是绝对路径");
         if (!truth(object(decode(device.get("capabilities"))).get(kind))) throw new ApiException(409,"设备上未检测到 " + kind + " CLI");
+        String model=selectedModel(body.getOrDefault("model",""),device);
         if (!rows("SELECT id FROM agents WHERE device_id=? AND name=?",device.get("id"),name).isEmpty()) throw new ApiException(409,"此设备上已存在同名会话");
         String id = id("agt");
-        update("INSERT INTO agents(id,device_id,name,kind,cwd,created_at) VALUES(?,?,?,?,?,?)",id,device.get("id"),name,kind,cwd,now());
+        update("INSERT INTO agents(id,device_id,name,kind,cwd,created_at,model) VALUES(?,?,?,?,?,?,?)",id,device.get("id"),name,kind,cwd,now(),model);
         return agent(id);
+    }
+    private String selectedModel(Object value,Map<String,Object> device) {
+        if(!(value instanceof String model) || (!model.isEmpty() && !model.matches("[a-zA-Z0-9][a-zA-Z0-9._:/\\[\\]\\-]{0,199}")))throw new ApiException("模型名称无效");
+        if(!model.isEmpty() && !truth(object(decode(device.get("capabilities"))).get("model_selection")))throw new ApiException(409,"请升级目标设备 Relay CLI 至 0.7.5 并重启，以选择模型");
+        return model;
     }
     Map<String,Object> updateAgentSettings(String ref,Map<String,Object> body) {
         var current=agent(ref);
-        if(body.isEmpty() || !Set.of("custom_title","favorite").containsAll(body.keySet()))throw new ApiException("会话设置参数无效");
+        if(body.isEmpty() || !Set.of("custom_title","favorite","model").containsAll(body.keySet()))throw new ApiException("会话设置参数无效");
+        if(body.containsKey("model")) {
+            String model=selectedModel(body.get("model"),device(text(current.get("device_id"))));
+            update("UPDATE agents SET model=? WHERE id=?",model,current.get("id"));
+        }
         if(body.containsKey("custom_title")) {
             if(!(body.get("custom_title") instanceof String title) || title.codePointCount(0,title.length())>256 || title.chars().anyMatch(c -> Character.isISOControl(c) && !Character.isWhitespace(c)))throw new ApiException("会话名称最多 256 个字符，不能包含控制字符");
             update("UPDATE agents SET custom_title=? WHERE id=?",title.strip().replaceAll("\\s+"," "),current.get("id"));
@@ -553,6 +563,8 @@ final class Store {
             var caps=object(decode(device(deviceId).get("capabilities")));
             if(timeout==0&&!truth(caps.get("unlimited_tasks")))throw new ApiException(409,"目标设备仍有旧版执行时限，请升级 Relay CLI 至 0.6.1 并重启后台进程");
             payload = map("prompt",required(map("prompt",prompt),"prompt",32000),"timeout",timeout);
+            String model=selectedModel(body.getOrDefault("model",a.get("model")),device(deviceId));
+            if(!model.isEmpty())payload.put("model",model);
             String mode=required(map("mode",body.getOrDefault("permission_mode","device")),"mode",20);
             if(!Set.of("device","ask","full").contains(mode))throw new ApiException("Agent 权限模式无效");
             if(!mode.equals("device")) {
@@ -567,11 +579,16 @@ final class Store {
             if(!truth(object(decode(d.get("capabilities"))).get("directory_browser")))throw new ApiException(409,"请升级目标设备 Relay CLI 至 0.6.8 并重启，以浏览目录");
             deviceId=text(d.get("id"));
             payload=map("path",required(body,"path"),"after",text(body.getOrDefault("after","")));
+            if(truth(body.get("include_files"))) {
+                if(!truth(object(decode(d.get("capabilities"))).get("directory_files")))throw new ApiException(409,"请升级目标设备 Relay CLI 至 0.7.4 并重启，以查看目录中的文件");
+                payload.put("include_files",true);
+            }
             if(text(payload.get("after")).length()>1024)throw new ApiException("目录分页参数无效");
         } else if (kind.equals("file_read")) {
             var d=device(required(body,"device"));
             deviceId=text(d.get("id")); payload=map("path",required(body,"path"));
             fileStore.prepare(deviceId,payload,body);
+            if(truth(body.get("browse")) && truth(object(decode(d.get("capabilities"))).get("directory_files")))payload.put("browse",true);
         }
         else throw new ApiException("未知任务类型");
         String id = id("job"); update("INSERT INTO jobs(id,device_id,agent_id,kind,payload,status,output,created_at) VALUES(?,?,?,?,?,'queued','',?)",id,deviceId,agentId,kind,encode(payload),now());
@@ -658,6 +675,10 @@ final class Store {
         var claimed = new ArrayList<Object>();
         for (var j : rows("SELECT * FROM jobs WHERE device_id=? AND status='queued' ORDER BY created_at,id FOR UPDATE",deviceId)) {
             if (claimed.size()>=Math.min(available,slots+steerSlots)) break;
+            if("prompt".equals(j.get("kind")) && !text(object(decode(j.get("payload"))).getOrDefault("model","")).isEmpty() && !truth(object(decode(device(deviceId).get("capabilities"))).get("model_selection"))) {
+                update("UPDATE jobs SET status='failed',error=?,finished_at=? WHERE id=?","目标设备不支持模型选择，请升级 Relay CLI 至 0.7.5 并重启；本次指令未执行",now(),j.get("id"));
+                continue;
+            }
             if("prompt".equals(j.get("kind"))&&number(object(decode(j.get("payload"))).getOrDefault("timeout",0))==0&&!truth(object(decode(device(deviceId).get("capabilities"))).get("unlimited_tasks"))) {
                 update("UPDATE jobs SET status='failed',error=?,finished_at=? WHERE id=?","目标设备不支持无固定时限任务，请升级 Relay CLI 至 0.6.1 并重启后台进程；本次指令未执行",now(),j.get("id"));
                 continue;
@@ -700,7 +721,8 @@ final class Store {
         String sid = body.get("session_id")==null ? null : sessionId(body.get("session_id"));
         String output = tail(text(body.getOrDefault("output","")),MAX_OUTPUT);
         observeOutput(j,output);
-        if(status.equals("succeeded") && j.get("kind").equals("directory_list")) {
+        boolean directoryResult=status.equals("succeeded") && (j.get("kind").equals("directory_list") || (j.get("kind").equals("file_read") && truth(object(decode(j.get("payload"))).get("browse")) && body.get("directory") instanceof Map));
+        if(directoryResult) {
             var directory=object(body.get("directory"));
             required(directory,"path");required(directory,"parent");list(directory.get("entries"),200);
             output=encode(directory);
@@ -708,7 +730,7 @@ final class Store {
         }
         Object error = body.get("error"); if (error!=null) error = head(text(error),4000);
         String artifactId = null;
-        if (status.equals("succeeded") && j.get("kind").equals("file_read")) {
+        if (status.equals("succeeded") && j.get("kind").equals("file_read") && !directoryResult) {
             artifactId=fileStore.complete(deviceId,j,object(body.get("file")));
         }
         if (j.get("agent_id")!=null) {

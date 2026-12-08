@@ -164,6 +164,9 @@ func (r *codexRPC) loaded(ctx context.Context, sid string) (bool, error) {
 
 func restoreCodexSettings(snapshot M, sid string) (M, error) {
 	params := M{"threadId": sid, "approvalPolicy": snapshot["approvalPolicy"]}
+	if model := str(snapshot["model"]); model != "" {
+		params["model"] = model
+	}
 	if reviewer := snapshot["approvalsReviewer"]; reviewer != nil {
 		params["approvalsReviewer"] = reviewer
 	}
@@ -352,7 +355,11 @@ func (t *Task) continueCodex(ctx context.Context, rpc *codexRPC, sid, cwd string
 	// Once sent, wait briefly for the acknowledgement even if cancellation arrives,
 	// so cancellation can target the exact accepted turn instead of losing its ID.
 	ackCtx, doneAck := context.WithTimeout(context.Background(), 5*time.Second)
-	reply, err := rpc.call(ackCtx, "turn/start", M{"threadId": sid, "input": t.codexInput(), "approvalPolicy": approvalPolicy, "sandboxPolicy": policy, "clientUserMessageId": "relay:" + str(t.job["id"])})
+	params := M{"threadId": sid, "input": t.codexInput(), "approvalPolicy": approvalPolicy, "sandboxPolicy": policy, "clientUserMessageId": "relay:" + str(t.job["id"])}
+	if model := str(obj(t.job["payload"])["model"]); model != "" {
+		params["model"] = model
+	}
+	reply, err := rpc.call(ackCtx, "turn/start", params)
 	doneAck()
 	if err != nil {
 		return nil, true, fmt.Errorf("向本机 Codex 提交指令时连接失败或请求被拒绝；未自动重试，请先核实原会话：%w", err)

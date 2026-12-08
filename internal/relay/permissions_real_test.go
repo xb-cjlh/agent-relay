@@ -79,6 +79,11 @@ func TestClaudePermissionsAgainstRealCLI(t *testing.T) {
 					http.Error(w, "loopback fixture only", 404)
 					return
 				}
+				var input M
+				json.NewDecoder(r.Body).Decode(&input)
+				if input["model"] != "claude-haiku-4-5-20251001" {
+					t.Error("Claude did not use selected model", input["model"])
+				}
 				if atomic.AddInt32(&calls, 1) == 1 {
 					claudeFixtureResponse(w, []M{{"type": "tool_use", "id": "tool_approval", "name": "Bash", "input": M{"command": "echo approved > approved-file", "description": "Write only a temporary fixture file"}}}, "tool_use")
 				} else {
@@ -103,7 +108,7 @@ func TestClaudePermissionsAgainstRealCLI(t *testing.T) {
 			if decision == "full" {
 				mode = "full"
 			}
-			task := newTask(M{"id": "claude-permission-fixture", "kind": "prompt", "agent": M{"kind": "claude", "cwd": cwd}, "payload": M{"prompt": "permission fixture", "timeout": 30, "permission_mode": mode}})
+			task := newTask(M{"id": "claude-permission-fixture", "kind": "prompt", "agent": M{"kind": "claude", "cwd": cwd}, "payload": M{"prompt": "permission fixture", "timeout": 30, "permission_mode": mode, "model": "claude-haiku-4-5-20251001"}})
 			defer task.cancel()
 			client, pending, released := realApprovalClient(t)
 			task.client = client
@@ -139,7 +144,7 @@ func TestClaudePermissionsAgainstRealCLI(t *testing.T) {
 			if sid == "" {
 				t.Fatal("missing native session ID")
 			}
-			resumed := newTask(M{"id": "claude-permission-resume", "kind": "prompt", "agent": M{"kind": "claude", "cwd": cwd, "session_id": sid}, "payload": M{"prompt": "continue the same fixture", "timeout": 30, "permission_mode": mode}})
+			resumed := newTask(M{"id": "claude-permission-resume", "kind": "prompt", "agent": M{"kind": "claude", "cwd": cwd, "session_id": sid}, "payload": M{"prompt": "continue the same fixture", "timeout": 30, "permission_mode": mode, "model": "claude-haiku-4-5-20251001"}})
 			defer resumed.cancel()
 			resumed.client = client
 			go resumed.run(nil, true)
@@ -185,6 +190,9 @@ func TestCodexPermissionsAgainstRealCLI(t *testing.T) {
 				}
 				var input M
 				json.NewDecoder(r.Body).Decode(&input)
+				if input["model"] != "fixture-selected" {
+					t.Error("Codex did not use selected model", input["model"])
+				}
 				item := M{"type": "message", "id": "msg_permission", "role": "assistant", "status": "completed", "content": []M{{"type": "output_text", "text": "permission fixture complete", "annotations": []M{}}}}
 				if atomic.AddInt32(&calls, 1) == 1 {
 					name := "shell_command"
@@ -228,7 +236,7 @@ base_url = "` + model.URL + `/v1"
 			if decision == "full" {
 				mode = "full"
 			}
-			task := newTask(M{"id": "codex-permission-fixture", "kind": "prompt", "agent": M{"kind": "codex", "cwd": cwd}, "payload": M{"prompt": "permission fixture", "timeout": 30, "permission_mode": mode}})
+			task := newTask(M{"id": "codex-permission-fixture", "kind": "prompt", "agent": M{"kind": "codex", "cwd": cwd}, "payload": M{"prompt": "permission fixture", "timeout": 30, "permission_mode": mode, "model": "fixture-selected"}})
 			defer task.cancel()
 			client, pending, released := realApprovalClient(t)
 			task.client = client
@@ -264,7 +272,7 @@ base_url = "` + model.URL + `/v1"
 			if sid == "" {
 				t.Fatal("missing native session ID")
 			}
-			resumed := newTask(M{"id": "codex-permission-resume", "kind": "prompt", "agent": M{"kind": "codex", "cwd": cwd, "session_id": sid}, "payload": M{"prompt": "continue the same fixture", "timeout": 30, "permission_mode": mode}})
+			resumed := newTask(M{"id": "codex-permission-resume", "kind": "prompt", "agent": M{"kind": "codex", "cwd": cwd, "session_id": sid}, "payload": M{"prompt": "continue the same fixture", "timeout": 30, "permission_mode": mode, "model": "fixture-selected"}})
 			defer resumed.cancel()
 			resumed.client = client
 			go resumed.run(nil, true)

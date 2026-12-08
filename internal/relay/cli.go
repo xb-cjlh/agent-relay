@@ -264,7 +264,14 @@ func Run(args []string) error {
 		return emit(M{"configured": true, "server": c.Server})
 	}
 	if command == "skill" {
-		return installSkill(args)
+		skillServer := g.get("server", os.Getenv("AM_SERVER"))
+		if skillServer == "" {
+			skillServer = str(config["server"])
+		}
+		if skillServer == "" {
+			skillServer = "https://relay.chaojibot.com"
+		}
+		return installSkill(args, skillServer)
 	}
 	c, err := NewClient(server, token)
 	if err != nil {
@@ -532,7 +539,7 @@ func Run(args []string) error {
 	}
 	return errors.New("未知命令: " + command + " " + action)
 }
-func installSkill(args []string) error {
+func installSkill(args []string, server string) error {
 	if len(args) == 0 || args[0] != "install" {
 		return errors.New("用法: relayctl skill install [--target both|codex|claude]")
 	}
@@ -540,6 +547,11 @@ func installSkill(args []string) error {
 	if e != nil {
 		return e
 	}
+	client, e := NewClient(server, "")
+	if e != nil {
+		return e
+	}
+	skill := []byte(strings.ReplaceAll(string(assets.AgentBridge), "https://relay.chaojibot.com", client.Server))
 	var bases []string
 	if p := o.get("path", ""); p != "" {
 		bases = []string{expand(p)}
@@ -567,7 +579,7 @@ func installSkill(args []string) error {
 	backups := []string{}
 	for _, base := range bases {
 		dest := filepath.Join(base, "agent-bridge/SKILL.md")
-		if b, e := os.ReadFile(dest); e == nil && string(b) != string(assets.AgentBridge) {
+		if b, e := os.ReadFile(dest); e == nil && string(b) != string(skill) {
 			if o.get("force", "") != "true" {
 				return errors.New("目标 skill 已存在且内容不同；使用 --force 备份后更新: " + dest)
 			}
@@ -590,7 +602,7 @@ func installSkill(args []string) error {
 		if e = os.MkdirAll(filepath.Dir(dest), 0755); e != nil {
 			return e
 		}
-		if e = os.WriteFile(dest, assets.AgentBridge, 0644); e != nil {
+		if e = os.WriteFile(dest, skill, 0644); e != nil {
 			return e
 		}
 		installed = append(installed, dest)

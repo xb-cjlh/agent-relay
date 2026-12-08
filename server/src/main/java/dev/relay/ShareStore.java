@@ -21,15 +21,16 @@ final class ShareStore {
         cleanup();
         var usage=store.row("SELECT COUNT(*) n,COALESCE(SUM(OCTET_LENGTH(snapshot)),0) bytes FROM conversation_shares WHERE owner_user_id=? AND revoked_at IS NULL AND expires_at>?",store.owner(),now());
         if(number(usage.get("n"))>=50||number(usage.get("bytes"))>64*1024*1024)throw new ApiException(429,"有效分享过多，请先撤销部分链接");
-        var conversation=store.conversation(text(agent.get("id")),null,MAX_MESSAGES+1);
-        var source=list(conversation.get("messages"),MAX_MESSAGES+1);
-        if(truth(conversation.get("has_more"))||source.size()>MAX_MESSAGES)throw new ApiException(413,"会话过长，暂不支持分享超过 5000 条消息的会话");
+        boolean selected=body.containsKey("messages");
+        var conversation=store.conversation(text(agent.get("id")),null,selected?Integer.MAX_VALUE:MAX_MESSAGES+1);
+        var source=list(conversation.get("messages"),Integer.MAX_VALUE);
+        if(!selected&&(truth(conversation.get("has_more"))||source.size()>MAX_MESSAGES))throw new ApiException(413,"会话过长，请选择需要分享的消息（最多 5000 条）");
+        var pieces=selected?selectedPieces(source,body.get("messages")):pieces(source);
         List<Map<String,Object>> messages=new ArrayList<>();Map<String,Object> resources=new LinkedHashMap<>();
-        for(Object value:source) {
-            var m=object(value);String role=text(m.get("role")),content=text(m.get("content"));
-            if(!Set.of("user","assistant").contains(role))continue;
-            if(role.equals("assistant")&&content.isBlank())continue;
-            var item=map("id",m.get("id"),"role",role,"content",content,"created_at",m.get("created_at"));
+        for(var piece:pieces) {
+            var m=object(piece.get("message"));String role=text(m.get("role"));
+            int start=(int)piece.get("start"),end=(int)piece.get("end");
+            var item=map("id",m.get("id"),"role",role,"content",text(m.get("content")).substring(start,end),"created_at",piece.get("created_at"),"offset",start);
             if(role.equals("user")) {
                 for(String kind:List.of("images","files")) {
                     List<Object> attachments=new ArrayList<>();
@@ -42,14 +43,8 @@ final class ShareStore {
                     if(!attachments.isEmpty())item.put(kind,attachments);
                 }
             }
-            var segments=role.equals("assistant")?list(m.getOrDefault("segments",List.of()),MAX_MESSAGES):List.of();
-            if(segments.isEmpty())messages.add(item);
-            else for(Object raw:segments) {
-                var segment=object(raw);
-                int start=(int)number(segment.get("start")),end=(int)number(segment.get("end"));
-                messages.add(map("id",m.get("id"),"role",role,"content",content.substring(start,end),"created_at",segment.get("created_at"),"offset",start));
-            }
-            if(messages.size()>MAX_MESSAGES)throw new ApiException(413,"会话过长，暂不支持分享超过 5000 条消息的会话");
+            messages.add(item);
+            if(messages.size()>MAX_MESSAGES)throw new ApiException(413,"请选择最多 5000 条消息进行分享");
         }
         messages.sort(Comparator.<Map<String,Object>>comparingDouble(m->number(m.get("created_at"))).thenComparing(m->text(m.get("id"))).thenComparingDouble(m->number(m.getOrDefault("offset",0))));
         for(int i=0;i<messages.size();i++){messages.get(i).put("id",i);messages.get(i).remove("offset");}
@@ -59,6 +54,58 @@ final class ShareStore {
         if(number(usage.get("bytes"))+snapshot.getBytes(StandardCharsets.UTF_8).length>64*1024*1024)throw new ApiException(429,"分享内容已达上限，请先撤销部分链接");
         var issued=issue("conversation",text(agent.get("id")),null,title,snapshot,resources,now()+duration);
         issued.put("message_count",messages.size());return issued;
+    }
+    Object preview(String agentId,String before) {
+        var conversation=store.conversation(agentId,before,100);
+        var source=list(conversation.get("messages"),100);
+        List<Map<String,Object>> messages=new ArrayList<>();
+        for(var piece:pieces(source)) {
+            var m=object(piece.get("message"));int start=(int)piece.get("start"),end=(int)piece.get("end");
+            String content=text(m.get("content")).substring(start,end);
+            var item=map("selection",map("id",m.get("id"),"start",start,"end",end,"hash",hash(content)),"role",m.get("role"),"content",content,"created_at",piece.get("created_at"));
+            if("user".equals(m.get("role")))for(String kind:List.of("images","files"))item.put(kind,m.getOrDefault(kind,List.of()));
+            messages.add(item);
+        }
+        messages.sort(Comparator.<Map<String,Object>>comparingDouble(m->number(m.get("created_at"))).thenComparing(m->text(object(m.get("selection")).get("id"))).thenComparingDouble(m->number(object(m.get("selection")).get("start"))));
+        String next=source.isEmpty()?null:object(source.get(0)).get("created_at")+"|"+object(source.get(0)).get("id");
+        return map("messages",messages,"has_more",conversation.get("has_more"),"next_before",next);
+    }
+    private boolean shareable(Map<String,Object> m) {
+        return "user".equals(m.get("role"))||("assistant".equals(m.get("role"))&&!text(m.get("content")).isBlank());
+    }
+    private List<Map<String,Object>> pieces(List<Object> source) {
+        List<Map<String,Object>> result=new ArrayList<>();
+        for(Object raw:source) {
+            var m=object(raw);if(!shareable(m))continue;
+            var segments="assistant".equals(m.get("role"))?list(m.getOrDefault("segments",List.of()),MAX_MESSAGES):List.of();
+            if(segments.isEmpty())result.add(map("message",m,"start",0,"end",text(m.get("content")).length(),"created_at",m.get("created_at")));
+            else for(Object value:segments) {
+                var segment=object(value);
+                result.add(map("message",m,"start",(int)number(segment.get("start")),"end",(int)number(segment.get("end")),"created_at",segment.get("created_at")));
+            }
+        }
+        return result;
+    }
+    private List<Map<String,Object>> selectedPieces(List<Object> source,Object selection) {
+        var chosen=list(selection,MAX_MESSAGES);if(chosen.isEmpty())throw new ApiException("请至少选择一条消息");
+        Map<String,Map<String,Object>> byId=new HashMap<>();
+        for(Object raw:source){var m=object(raw);if(shareable(m))byId.put(text(m.get("id")),m);}
+        Set<String> seen=new HashSet<>();List<Map<String,Object>> result=new ArrayList<>();
+        for(Object raw:chosen) {
+            var ref=object(raw);String id=required(ref,"id",256);var m=byId.get(id);
+            if(m==null)throw new ApiException(409,"所选消息已变化，请重新打开分享并选择");
+            String content=text(m.get("content"));
+            int start=integer(ref.get("start"),0,content.length(),"消息起点"),end=integer(ref.get("end"),start,content.length(),"消息终点");
+            if(!hash(content.substring(start,end)).equals(required(ref,"hash",64)))throw new ApiException(409,"所选消息已变化，请重新打开分享并选择");
+            if(!seen.add(id+":"+start+":"+end))throw new ApiException("请勿重复选择消息");
+            if("user".equals(m.get("role"))&&(start!=0||end!=content.length()))throw new ApiException(409,"所选消息已变化，请重新打开分享并选择");
+            Object created=m.get("created_at");
+            for(Object segment:list(m.getOrDefault("segments",List.of()),MAX_MESSAGES)) {
+                var part=object(segment);if(number(part.get("start"))<=start)created=part.get("created_at");
+            }
+            result.add(map("message",m,"start",start,"end",end,"created_at",created));
+        }
+        return result;
     }
     private Map<String,Object> issue(String type,String agent,String resource,String title,String snapshot,Map<String,Object> resources,double expires) {
         byte[] secret=new byte[32];random.nextBytes(secret);

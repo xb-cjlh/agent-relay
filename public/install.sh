@@ -95,7 +95,7 @@ relay_cli="$relay_bin_dir/relayctl"
 if $relay_skill; then
     relay_skill_args=(skill install --target "$relay_skill_target")
     if $relay_force_skill; then relay_skill_args+=(--force); fi
-    "$relay_cli" "${relay_skill_args[@]}"
+    "$relay_cli" --server "$relay_server" "${relay_skill_args[@]}"
 fi
 if $relay_setup; then
     relay_config_args=(configure --server "$relay_server")

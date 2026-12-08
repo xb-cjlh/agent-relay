@@ -51,7 +51,7 @@ def main():
                 assert len([r for r in oss.requests if r['method']=='PUT'])==2
                 before=(len([r for r in oss.requests if r['method']=='PUT']),len([r for r in oss.requests if r['method']=='GET']))
                 page.evaluate('fetchFilePreview(filePreview)')
-                expect(page.locator('#file-preview-info')).to_contain_text('已是最新',timeout=15000)
+                expect(page.locator('#file-preview-info')).to_contain_text('已校验',timeout=15000)
                 assert before==(len([r for r in oss.requests if r['method']=='PUT']),len([r for r in oss.requests if r['method']=='GET']))
                 page.locator('#close-file-preview').click()
                 daemon.terminate();daemon.wait(timeout=10)

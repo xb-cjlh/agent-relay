@@ -7,7 +7,7 @@ fn flag<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(v.as_bool().unwrap_or_else(|| v.as_i64().unwrap_or(0) != 0))
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Device {
     pub id: String,
     pub name: String,
@@ -19,7 +19,7 @@ pub struct Device {
     pub capabilities: Value,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Agent {
     pub id: String,
     pub device_id: String,
@@ -51,7 +51,7 @@ impl Agent {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     #[serde(default)]
     pub directories: Vec<Value>,
@@ -69,27 +69,27 @@ pub struct Snapshot {
     pub selected_agent: Option<Agent>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AgentPage {
     pub agents: Vec<Agent>,
     pub has_more: bool,
     pub next_cursor: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Segment {
     pub start: usize,
     pub end: usize,
     pub created_at: f64,
 }
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Attachment {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub size: u64,
 }
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub role: String,
@@ -105,7 +105,7 @@ pub struct Message {
     #[serde(default)]
     pub files: Vec<Attachment>,
 }
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
     pub status: String,
@@ -120,14 +120,14 @@ impl Job {
         matches!(self.status.as_str(), "succeeded" | "failed" | "cancelled")
     }
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Approval {
     pub id: String,
     pub job_id: String,
     pub method: String,
     pub details: Value,
 }
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Conversation {
     pub agent: Agent,
     pub messages: Vec<Message>,
@@ -225,7 +225,7 @@ pub struct FileMetadata {
     pub size: u64,
     pub sha256: String,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileGrant {
     #[serde(flatten)]
     pub file: FileMetadata,

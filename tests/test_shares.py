@@ -26,6 +26,44 @@ class SharesCase(unittest.TestCase):
     def share(self, body=None):
         return self.client.request('POST', '/api/agents/'+self.agent['id']+'/shares', body or {})
 
+    def preview(self, before=None):
+        from urllib.parse import quote
+        return self.client.request('GET', '/api/agents/'+self.agent['id']+'/share-preview'+('?'+'before='+quote(before) if before else ''))
+
+    def test_selected_messages_are_scoped_ordered_and_validated(self):
+        path=self.fixture()
+        jobs=[self.client.request('POST','/api/jobs',{'kind':'prompt','agent':self.agent['id'],'prompt':prompt}) for prompt in ('first private','chosen question','last private')]
+        preview=self.preview()
+        self.assertEqual(['first private','chosen question','last private'],[m['content'] for m in preview['messages']])
+        refs=[m['selection'] for m in preview['messages']]
+        other=BrowserClient(self.url);other.register(self.mail,'preview-other@example.com')
+        self.denied(401,BrowserClient(self.url),'GET','/api/agents/'+self.agent['id']+'/share-preview')
+        self.denied(404,other,'GET','/api/agents/'+self.agent['id']+'/share-preview')
+        for invalid in (None,[],{},'all',[refs[0],refs[0]],[{**refs[0],'start':-1}],[{**refs[0],'end':True}]):
+            self.denied(400,self.client,'POST',path,{'messages':invalid})
+        self.denied(409,self.client,'POST',path,{'messages':[{**refs[1],'hash':'0'*64}]})
+        self.denied(409,self.client,'POST',path,{'messages':[{**refs[1],'id':'other-session'}]})
+        share=self.share({'messages':[refs[2],refs[1]]})
+        public=Client(self.url,share['token'])
+        self.assertEqual(2,share['message_count'])
+        self.assertEqual(['chosen question','last private'],[m['content'] for m in public.request('GET','/api/shared/conversation')['messages']])
+        self.assertNotIn('first private',self.server.database.execute('SELECT snapshot FROM conversation_shares WHERE id=?',(share['id'],)))
+
+    def test_selection_paginates_and_can_share_from_more_than_5000_messages(self):
+        self.fixture()
+        # Insert native history without running an agent or sending 51 sync requests.
+        for start in range(0,5005,250):
+            batch=[('msg_select'+str(i),self.agent['id'],'user','line '+str(i),1000+i) for i in range(start,min(start+250,5005))]
+            placeholders=','.join(['(?,?,?,?,?)']*len(batch))
+            self.server.database.execute('INSERT INTO messages(id,agent_id,role,content,created_at) VALUES '+placeholders,tuple(x for row in batch for x in row))
+        recent=self.preview();self.assertTrue(recent['has_more']);self.assertEqual(100,len(recent['messages']))
+        earlier=self.preview(recent['next_before'])
+        self.assertEqual('line 4805',earlier['messages'][0]['content'])
+        self.assertEqual('line 4904',earlier['messages'][-1]['content'])
+        share=self.share({'messages':[recent['messages'][-1]['selection'],earlier['messages'][0]['selection']]})
+        self.assertEqual(['line 4805','line 5004'],[m['content'] for m in Client(self.url,share['token']).request('GET','/api/shared/conversation')['messages']])
+        self.denied(413,self.client,'POST','/api/agents/'+self.agent['id']+'/shares',{})
+
     def test_shares_use_custom_title_and_keep_their_snapshot(self):
         self.fixture()
         settings='/api/agents/'+self.agent['id']+'/settings'
@@ -130,6 +168,15 @@ class SharesCase(unittest.TestCase):
         self.assertEqual(image['id'],view['messages'][0]['images'][0]['id'])
         self.assertEqual(file['id'],view['messages'][0]['files'][0]['id'])
         self.assertNotIn('private diagnostics',json.dumps(view))
+        preview=self.preview()['messages']
+        answer=next(m for m in preview if m['role']=='assistant')
+        text_share=self.share({'messages':[answer['selection']]});text_public=Client(self.url,text_share['token'])
+        self.assertEqual(['answer'],[m['content'] for m in text_public.request('GET','/api/shared/conversation')['messages']])
+        for resource in ('images/'+image['id'],'attachments/'+file['id']):self.denied(404,text_public,'GET','/api/shared/'+resource+'/url')
+        chosen_user=self.share({'messages':[next(m for m in preview if m['role']=='user')['selection']]})
+        chosen_public=Client(self.url,chosen_user['token'])
+        self.assertIn(image['id'],json.dumps(chosen_public.request('GET','/api/shared/conversation')))
+        self.assertIn('url',chosen_public.request('GET','/api/shared/attachments/'+file['id']+'/url'))
         count = len(self.oss.requests)
         imagegrant = public.request('GET','/api/shared/images/'+image['id']+'/url')
         filegrant = public.request('GET','/api/shared/attachments/'+file['id']+'/url')
@@ -157,6 +204,17 @@ class SharesCase(unittest.TestCase):
         share=self.share()
         view=Client(self.url,share['token']).request('GET','/api/shared/conversation')
         self.assertEqual(['original question','first reply','followup','next reply'],[m['content'].strip() for m in view['messages']])
+        preview=self.preview()['messages']
+        self.assertEqual(['original question','first reply','followup','next reply'],[m['content'].strip() for m in preview])
+        selected=self.share({'messages':[preview[1]['selection']]})
+        self.assertEqual(['first reply'],[m['content'].strip() for m in Client(self.url,selected['token']).request('GET','/api/shared/conversation')['messages']])
+        # Appending to an active answer must not expand the previously selected range.
+        tail=preview[-1]['selection']
+        self.dev.request('POST','/api/device/poll',{'active':[{'id':first['id'],'session_id':session['session_id'],'output':'first reply\n\nnext reply plus private continuation'}]})
+        frozen=self.share({'messages':[tail]})
+        self.assertEqual(['next reply'],[m['content'].strip() for m in Client(self.url,frozen['token']).request('GET','/api/shared/conversation')['messages']])
+        self.client.request('POST','/api/shares/'+selected['id']+'/revoke',{})
+        self.client.request('POST','/api/shares/'+frozen['id']+'/revoke',{})
         for index in range(49):
             self.server.database.execute("INSERT INTO conversation_shares(id,owner_user_id,agent_id,token_hash,title,snapshot,resources,created_at,expires_at) SELECT ?,owner_user_id,agent_id,SHA2(?,256),title,snapshot,resources,created_at,expires_at FROM conversation_shares WHERE id=?",('shr_quota'+str(index),'fixture'+str(index),share['id']))
         self.denied(429,self.client,'POST',path,{})

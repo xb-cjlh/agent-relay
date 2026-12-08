@@ -59,7 +59,7 @@ class InstallationCase(unittest.TestCase):
         bindir = self.root/'user bin'
         installer = self.root/'install.sh'; installer.write_bytes(self.request('/install.sh')[0])
         def install(*args, success=True):
-            result = subprocess.run(['bash', str(installer), '--server', self.url, '--bin-dir', str(bindir), *args],
+            result = subprocess.run(['bash', str(installer), '--bin-dir', str(bindir), *args],
                 env=env, capture_output=True, text=True, timeout=45, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
             return result

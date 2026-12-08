@@ -1,8 +1,10 @@
 """Markdown file links through actual Go daemons, without any model requests."""
 import base64
+import hashlib
 import json
 import os
 import signal
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -78,7 +80,10 @@ def main():
                     reads = []; artifact_reads = []
                     page.on('request', lambda request: reads.append(request.post_data_json) if request.method == 'POST' and request.url == base + '/api/jobs' else None)
                     page.on('request', lambda request: artifact_reads.append(request.url) if request.method == 'GET' and request.url.startswith(base + '/api/files/file_') and not request.url.endswith('/url') else None)
-                    page.goto(base); server.browser_login(page)
+                    cookie=secrets.token_urlsafe(32)
+                    server.database.execute("INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,'fixture',4102444800)",(hashlib.sha256(cookie.encode()).hexdigest(),))
+                    context.add_cookies([{'name':'relay_session','value':cookie,'url':base,'httpOnly':True,'sameSite':'Lax'}])
+                    page.goto(base,wait_until='domcontentloaded')
 
                     def select_agent(agent):
                         page.evaluate('agent=>{activeDirectory=directoryKey(agent);if(!state.agents.some(a=>a.id===agent.id))state.agents.push(agent);selectAgent(agent.id);resetSessions();}',agent)
@@ -208,7 +213,7 @@ def main():
                     artifact = page.evaluate('filePreview.file.id')
                     before = len(artifact_reads)
                     page.evaluate('fetchFilePreview(filePreview)')
-                    expect(page.locator('#file-preview-info')).to_contain_text('已是最新')
+                    expect(page.locator('#file-preview-info')).to_contain_text('已校验')
                     assert page.evaluate('filePreview.file.id') == artifact
                     assert len(artifact_reads) == before
                     note.unlink()

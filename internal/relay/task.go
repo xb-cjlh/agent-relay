@@ -21,6 +21,10 @@ func commandFor(agent M, writable bool, modes ...string) []string {
 	if len(modes) > 0 {
 		codexMode = modes[0]
 	}
+	model := ""
+	if len(modes) > 1 {
+		model = modes[1]
+	}
 	sid := str(agent["session_id"])
 	if agent["kind"] == "codex" {
 		cmd := []string{"codex", "exec"}
@@ -39,6 +43,9 @@ func commandFor(agent M, writable bool, modes ...string) []string {
 			sandbox = "danger-full-access"
 		}
 		cmd = append(cmd, "--json", "--skip-git-repo-check", "-c", `approval_policy="`+approval+`"`, "-c", `sandbox_mode="`+sandbox+`"`)
+		if model != "" {
+			cmd = append(cmd, "--model", model)
+		}
 		if sid != "" {
 			cmd = append(cmd, sid)
 		}
@@ -51,6 +58,9 @@ func commandFor(agent M, writable bool, modes ...string) []string {
 		permission = "bypassPermissions"
 	}
 	cmd := []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", permission}
+	if model != "" {
+		cmd = append(cmd, "--model", model)
+	}
 	if codexMode == "ask" {
 		cmd = append(cmd, "--tools", "default", "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
 	} else if codexMode == "full" {
@@ -299,6 +309,9 @@ func (t *Task) readFile(roots []string) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	if info.IsDir() && yes(obj(t.job["payload"])["browse"]) {
+		return t.listDirectoryPayload(M{"path": path, "include_files": true})
+	}
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("指定路径不是普通文件")
 	}
@@ -335,6 +348,10 @@ func (t *Task) readFile(roots []string) (M, error) {
 }
 func (t *Task) runAgent(roots []string, writable bool) (M, error) {
 	agent := obj(t.job["agent"])
+	model := str(obj(t.job["payload"])["model"])
+	if model != "" && !modelID.MatchString(model) {
+		return nil, errors.New("模型名称无效")
+	}
 	mode := str(obj(t.job["payload"])["permission_mode"])
 	if mode != "" && mode != "device" {
 		if (agent["kind"] != "codex" && agent["kind"] != "claude") || (mode != "ask" && mode != "full") {
@@ -374,7 +391,7 @@ func (t *Task) runAgent(roots []string, writable bool) (M, error) {
 	if codexMode == "" || codexMode == "device" {
 		codexMode = "device"
 	}
-	args := commandFor(agent, writable, codexMode)
+	args := commandFor(agent, writable, codexMode, model)
 	args = t.imageArgs(args, str(agent["kind"]))
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = cwd

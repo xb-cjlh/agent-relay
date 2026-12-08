@@ -15,7 +15,7 @@ function attachments(node,row){
 window.relayUpdate=next=>{
  const atBottom=scrollY+innerHeight>=document.documentElement.scrollHeight-70,oldState=state;
  const anchor=[...content.querySelectorAll('article')].find(node=>node.getBoundingClientRect().bottom>0),anchorTop=anchor?.getBoundingClientRect().top;
- state=next;revision++;const generation=revision;
+ state=next;document.body.dataset.kind=next.kind;revision++;const generation=revision;
  if(next.kind==='conversation'){
   if(oldState.agent!==next.agent){content.replaceChildren();requested=new Set();images=new Map();}
   let more=document.getElementById('load-older');if(next.has_more&&!more){more=document.createElement('button');more.id='load-older';more.textContent='加载更早消息';content.prepend(more);}else if(!next.has_more&&more)more.remove();

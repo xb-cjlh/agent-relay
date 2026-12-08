@@ -2,6 +2,8 @@
 
 Relay is distributed under the [MIT License](LICENSE). Dependencies and bundled assets retain their own licenses.
 
+- **Idiomorph 0.8.0** — Big Sky Software, Zero-Clause BSD. File previews use the upstream DOM morphing library without modifying its code. The bundle is in `relayctl/static/vendor/idiomorph-0.8.0.min.js`; its license is preserved in [`idiomorph.LICENSE`](relayctl/static/vendor/idiomorph.LICENSE). Source: https://github.com/bigskysoftware/idiomorph.
+
 - **SparkMD5** — André Cruz and contributors, WTFPL Version 2. The bundled browser library is in `relayctl/static/vendor/spark-md5.min.js`; its full license is preserved in [`spark-md5.LICENSE`](relayctl/static/vendor/spark-md5.LICENSE). Source: https://github.com/satazor/js-spark-md5.
 - **markdown-it 15.0.3** — Vitaly Puzrin, Alex Kocharin and contributors, MIT. The bundled browser library is in `relayctl/static/vendor/markdown-it.min.js`; its license and the licenses of its bundled dependencies are preserved in [`markdown-it.LICENSE`](relayctl/static/vendor/markdown-it.LICENSE). Source: https://github.com/markdown-it/markdown-it.
 - **KaTeX 0.19.1** — Khan Academy and contributors, MIT. The browser renderer, stylesheet and fonts are bundled in `relayctl/static/vendor/katex-0.19.1/`; the full license is preserved in [`LICENSE`](relayctl/static/vendor/katex-0.19.1/LICENSE). Source: https://github.com/KaTeX/KaTeX.

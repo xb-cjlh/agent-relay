@@ -1,6 +1,8 @@
 package dev.relay;
 
 import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
+import jakarta.servlet.http.HttpServletRequest;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Map;
@@ -14,23 +16,39 @@ import org.springframework.stereotype.Component;
 
 @Component
 final class PublicContent {
-    private static final Set<String> CACHEABLE_ASSETS = Set.of("/app.js","/voice-input.js","/notifications.js","/manifest.webmanifest","/icons/relay-192.png","/icons/relay-512.png","/diagrams.js","/diagram-renderer.js","/diagram.css","/vendor/mermaid.min.js","/file-cache.js","/file-preview.js","/file-text.js","/account.js","/image-upload.js","/style.css","/favicon.svg","/docs.js","/docs.css","/vendor/spark-md5.min.js","/vendor/markdown-it.min.js");
+    private static final Set<String> CACHEABLE_ASSETS = Set.of("/view-cache.js","/state-stream.js","/conversation-stream.js","/app.js","/voice-input.js","/notifications.js","/manifest.webmanifest","/icons/relay-192.png","/icons/relay-512.png","/diagrams.js","/diagram-renderer.js","/diagram.css","/vendor/mermaid.min.js","/file-cache.js","/file-preview.js","/file-text.js","/account.js","/image-upload.js","/style.css","/favicon.svg","/docs.js","/docs.css","/vendor/spark-md5.min.js","/vendor/markdown-it.min.js");
     static boolean mermaidModule(String path) { return path.matches("/vendor/mermaid-12\\.3\\.0/(mermaid\\.esm\\.min\\.mjs|relay-common-v1\\.mjs|chunks/mermaid\\.esm\\.min/[a-zA-Z0-9_-]+\\.mjs)"); }
     static boolean mathAsset(String path) { return path.matches("/vendor/(katex-0\\.19\\.1/(katex\\.min\\.(js|css)|LICENSE|fonts/KaTeX_[a-zA-Z0-9_-]+\\.(woff2?|ttf))|markdown-it-texmath(-1\\.0\\.0\\.js|\\.LICENSE))"); }
     static boolean cacheableAsset(String path) { return CACHEABLE_ASSETS.contains(path) || mermaidModule(path) || mathAsset(path) || path.equals("/math.js") || path.equals("/math.css"); }
     private final Path downloads;
+    private final DesktopDownloads desktop;
+    private final PublicOrigin origin;
     private final Map<String,String> assetTags = new ConcurrentHashMap<>();
-    PublicContent(@Value("${relay.downloads:./dist/downloads}") String downloads) {
+    PublicContent(@Value("${relay.downloads:./dist/downloads}") String downloads,PublicOrigin origin) {
         this.downloads=Path.of(downloads).toAbsolutePath().normalize();
+        this.desktop=new DesktopDownloads(this.downloads);
+        this.origin=origin;
     }
-    ResponseEntity<?> get(String path, boolean head) throws Exception {
+    ResponseEntity<?> get(String path, boolean head,HttpServletRequest request) throws Exception {
+        if(path.equals("/public-config.js")) {
+            byte[] bytes=("window.RelayPublicConfig=Object.freeze({server:\""+origin.get(request)+"\"});\n").getBytes(StandardCharsets.UTF_8);
+            return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/javascript;charset=UTF-8"))
+                .cacheControl(CacheControl.noStore()).contentLength(bytes.length).body(head?null:bytes);
+        }
+        var download=desktop.get(path,head);
+        if(download!=null)return download;
         String file=Map.ofEntries(
             Map.entry("/","static/index.html"), Map.entry("/app.js","static/app.js"),
+            Map.entry("/conversation-stream.js","static/conversation-stream.js"),
+            Map.entry("/state-stream.js","static/state-stream.js"),
+            Map.entry("/view-cache.js","static/view-cache.js"),
             Map.entry("/voice-input.js","static/voice-input.js"),
             Map.entry("/math.js","static/math.js"), Map.entry("/math.css","static/math.css"),
             Map.entry("/share","static/share.html"), Map.entry("/share/","static/share.html"),
             Map.entry("/file","static/share.html"), Map.entry("/file/","static/share.html"),
             Map.entry("/html-preview.html","static/html-preview.html"), Map.entry("/html-renderer.js","static/html-renderer.js"),
+            Map.entry("/vendor/idiomorph-0.8.0.min.js","static/vendor/idiomorph-0.8.0.min.js"),
+            Map.entry("/vendor/idiomorph.LICENSE","static/vendor/idiomorph.LICENSE"),
             Map.entry("/share.js","static/share.js"), Map.entry("/share.css","static/share.css"),
             Map.entry("/account.js","static/account.js"),
             Map.entry("/notifications.js","static/notifications.js"), Map.entry("/sw.js","static/sw.js"),
@@ -58,12 +76,21 @@ final class PublicContent {
         if (file!=null) {
             var resource=new ClassPathResource(file);
             if(!resource.exists())throw new ApiException(404,"页面不存在");
+            if(Set.of("/docs/install.md","/docs/images.md","/install-agent.md","/install.sh","/skills/agent-bridge/SKILL.md").contains(path)) {
+                byte[] bytes;
+                try(var in=resource.getInputStream()) {
+                    bytes=new String(in.readAllBytes(),StandardCharsets.UTF_8).replace(PublicOrigin.DEFAULT,origin.get(request)).getBytes(StandardCharsets.UTF_8);
+                }
+                return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/plain;charset=UTF-8"))
+                    .cacheControl(CacheControl.noStore()).contentLength(bytes.length).body(head?null:bytes);
+            }
             String mime=file.endsWith(".html") ? "text/html;charset=UTF-8" : file.endsWith(".css") ? "text/css;charset=UTF-8" : file.endsWith(".js") || file.endsWith(".mjs") ? "text/javascript;charset=UTF-8" : file.endsWith(".woff2") ? "font/woff2" : file.endsWith(".woff") ? "font/woff" : file.endsWith(".ttf") ? "font/ttf" : file.endsWith(".webmanifest") ? "application/manifest+json" : file.endsWith(".png") ? "image/png" : file.endsWith(".svg") ? "image/svg+xml" : "text/plain;charset=UTF-8";
             var response=ResponseEntity.ok().contentType(MediaType.parseMediaType(mime)).contentLength(resource.contentLength());
             // Public versioned modules are also used by the opaque sandbox.
             // They contain no credentials and never accept credentialed CORS.
             if(mermaidModule(path)) return response.header("Access-Control-Allow-Origin","*").header("Cache-Control","public, max-age=31536000, immutable").body(head ? null : resource);
             if(mathAsset(path)) return response.header("Cache-Control","public, max-age=31536000, immutable").body(head ? null : resource);
+            if(path.equals("/vendor/idiomorph-0.8.0.min.js"))return response.header("Cache-Control","public, max-age=31536000, immutable").body(head ? null : resource);
             if (cacheableAsset(path)) {
                 String tag=assetTags.get(file);
                 if (tag==null) {

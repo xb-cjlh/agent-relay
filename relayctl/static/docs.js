@@ -1,5 +1,5 @@
 'use strict';
-const origin = location.origin;
+const origin = window.RelayPublicConfig?.server || location.origin;
 const phrase = `请阅读 ${origin}/install-agent.md，帮我安装并连接 Relay CLI 和 agent-bridge skill，设置后台自启并同步整机会话，令牌优先复用本机已有配置，没有则提示我在终端隐藏输入。`;
 document.getElementById('agent-instruction').textContent = phrase;
 async function copy(text, button) {
@@ -10,6 +10,17 @@ async function copy(text, button) {
   } catch (_) { document.getElementById('copy-status').textContent = '请选中文本手动复制。'; }
 }
 document.getElementById('copy-agent').addEventListener('click', e => copy(phrase, e.currentTarget));
+fetch('/downloads/desktop/current.json').then(response => {
+  if (!response.ok) throw new Error(); return response.json();
+}).then(release => {
+  if (!/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(release.version)) throw new Error();
+  document.getElementById('mac-download-status').textContent = `v${release.version} · macOS 13+ · Apple Silicon / Intel 通用版`;
+  const checksums = document.getElementById('mac-checksums');
+  checksums.href = '/downloads/desktop/' + release.version + '/SHA256SUMS'; checksums.hidden = false;
+}).catch(() => {
+  document.getElementById('mac-download-status').textContent = '此服务端尚未发布 Mac 安装包';
+  document.getElementById('download-mac').hidden = true;
+});
 
 // The manual uses a small Markdown subset. Build DOM nodes so no Markdown can inject HTML.
 function inline(node, text) {
@@ -27,7 +38,7 @@ function inline(node, text) {
   }
 }
 function renderManual(text) {
-  const lines = text.replaceAll('https://relay.chaojibot.com', origin).split('\n');
+  const lines = text.split('\n');
   const manual = document.getElementById('manual'), contents = document.getElementById('contents');
   manual.replaceChildren();
   let index = 0;

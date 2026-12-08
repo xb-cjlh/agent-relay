@@ -8,6 +8,9 @@ const icons = {
   close:'<path d="m6 6 12 12M6 18 18 6"/>', menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
   expand:'<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
   collapse:'<path d="M3 8h5V3m8 0v5h5M8 21v-5H3m18 0h-5v5"/>',
+  file:'<path d="M14 2H5v20h14V7Z"/><path d="M14 2v5h5M8 12h8M8 16h8"/>',
+  back:'<path d="m12 5-7 7 7 7M5 12h15"/>',
+  refresh:'<path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>',
   right:'<path d="m9 5 7 7-7 7"/>',
   edit:'<path d="m15 4 5 5M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15Z"/>',
   star:'<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/>',
@@ -41,6 +44,11 @@ let sessionOrganization = sessionStorage.getItem('relay-session-organization') =
 let activeDirectory = sessionStorage.getItem('relay-active-directory') || '';
 let directoryExpanded = true;
 let messages = new Map();
+let conversationStream = null;
+let stateStream = null;
+let conversationSaveTimer;
+let stateConnected = false, conversationConnected = true;
+let suppressedMessages = new Set();
 let activeJobs = [];
 let approvals = [];
 let refreshing = false, generation = 0, conversationRequest = 0;
@@ -52,6 +60,7 @@ let refreshRequest = 0, refreshPromise = null, searchTimer;
 let recentDirectoryRequest = 0, directoryRequest = 0, directoryJob = '', directoryListing = null;
 const drafts = new Map();
 const sessionSettingsSaving = new Set();
+const pendingModels = new Map();
 let renameAgentId = '';
 
 function showScreen(id) {
@@ -87,6 +96,11 @@ async function logout(localOnly=false) {
   window.RelayVoice?.cancel();
   const cacheOwner = currentUser?.id;
   signedIn = false; currentUser = null; generation++; conversationRequest++;
+  clearTimeout(conversationSaveTimer);
+  conversationStream?.close(); conversationStream = null; suppressedMessages.clear();
+  stateStream?.close(); stateStream = null; stateConnected = false; conversationConnected = true;
+  window.RelayViewCache.clear(cacheOwner);
+  pendingModels.clear();
   clearDiagrams();
   closeFilePreview(false);
   clearFilePreviewCache(cacheOwner);
@@ -102,9 +116,12 @@ async function logout(localOnly=false) {
 }
 
 function setConnected(value) {
+  const changed = connected !== value;
   connected = value;
   $('connection-dot').className = 'dot ' + (value ? 'online' : 'offline');
   $('connection-label').textContent = value ? '已连接' : '连接中断，正在重试';
+  // A ready/error event may carry no new data to trigger receiveConversation.
+  if (changed) renderHeader();
 }
 
 function sessionParameters() {
@@ -120,47 +137,76 @@ function sessionParameters() {
   return params;
 }
 
-function refresh() {
-  if (!signedIn || sessionMoreLoading) return Promise.resolve();
-  if (refreshing) return refreshPromise;
-  refreshing = true;
-  const current = generation, revision = sessionRevision, request = ++refreshRequest;
+function stateParameters() {
   const params = sessionParameters(); params.set('view','web');
-  if (filePreview?.watchId && !document.hidden) params.set('file_watch',filePreview.watchId);
+  if (filePreview?.watchId && !filePreview.nativeId && !document.hidden) params.set('file_watch',filePreview.watchId);
   if (sessionThrough) params.set('through',sessionThrough);
   const remembered = (sessionOrganization === 'directory' && sessionStorage.getItem('relay-selected-directory:' + activeDirectory)) || (deviceFilter && sessionStorage.getItem('relay-selected-device:' + deviceFilter)) || selected;
-  if (remembered) params.set('selected',remembered);
-  refreshPromise = (async () => {
-    try {
-      const next = await api('state?' + params);
-      if (current !== generation || revision !== sessionRevision || request !== refreshRequest) return;
-      sessionRows = next.agents;
-      sessionCursor = next.next_cursor; sessionHasMore = !!next.has_more;
-      sessionLoading = false; sessionError = false;
-      state = next;
-      receiveFilePreviewUpdate(next.file_watch);
-      if (sessionOrganization === 'directory') {
-        const key = next.active_directory ? directoryKey(next.active_directory) : '';
-        if (key !== activeDirectory) { sessionThrough = null; directoryExpanded = true; }
-        activeDirectory = key; sessionStorage.setItem('relay-active-directory',key);
-      }
-      if (next.selected_agent && !state.agents.some(agent => agent.id === next.selected_agent.id)) state.agents = [...state.agents,next.selected_agent];
-      setConnected(true); showScreen('workspace');
-      if (deviceFilter && !state.devices.some(device => device.id === deviceFilter)) {
-        deviceFilter = ''; sessionStorage.removeItem('relay-device-filter'); resetSessions(); return;
-      }
-      renderDeviceFilter(); renderSessions(); renderDevices(); renderFiles(); updateOptions();
-      if (!scopedAgents().some(agent => agent.id === selected)) selectAgent(preferredAgent(),false,false);
-      renderHeader();
-      if (selected && !loadingOlder) await loadConversation();
-    } catch (error) {
-      if (current !== generation || revision !== sessionRevision || request !== refreshRequest) return;
-      sessionLoading = false; sessionError = true; renderSessions(); setConnected(false);
-      if (!$('login').hidden) $('auth-error').textContent = error.message;
-      if (!$('session-loading').hidden) loadingError();
-      renderHeader();
-    } finally { if (request === refreshRequest) refreshing = false; }
-  })();
+  if (remembered && !sessionRows.some(agent=>agent.id===remembered)) params.set('selected',remembered);
+  return params;
+}
+
+function setStreamConnected(kind,value) {
+  if (kind === 'state') stateConnected = value; else conversationConnected = value;
+  setConnected(stateConnected && (!selected || conversationConnected));
+}
+
+function receiveState(next,cached=false) {
+  sessionRows = next.agents;
+  sessionCursor = next.next_cursor; sessionHasMore = !!next.has_more;
+  sessionLoading = false; sessionError = false;
+  state = next;
+  if (Object.hasOwn(next,'file_watch')) receiveFilePreviewUpdate(next.file_watch);
+  if (sessionOrganization === 'directory') {
+    const key = next.active_directory ? directoryKey(next.active_directory) : '';
+    if (key !== activeDirectory) { sessionThrough = null; directoryExpanded = true; }
+    activeDirectory = key; sessionStorage.setItem('relay-active-directory',key);
+  }
+  if (next.selected_agent && !state.agents.some(agent => agent.id === next.selected_agent.id)) state.agents = [...state.agents,next.selected_agent];
+  if (!cached) setStreamConnected('state',true); showScreen('workspace');
+  if (deviceFilter && !state.devices.some(device => device.id === deviceFilter)) {
+    deviceFilter = ''; sessionStorage.removeItem('relay-device-filter'); resetSessions(); return;
+  }
+  renderDeviceFilter(); renderSessions(); renderDevices(); renderFiles(); updateOptions();
+  if (!scopedAgents().some(agent => agent.id === selected)) selectAgent(preferredAgent(),false,false);
+  renderHeader();
+  if (selected) ensureConversationStream();
+}
+
+function createStateStream(params,seed,force=false) {
+  const current=generation,revision=sessionRevision;
+  const stream=new window.RelayStateStream(params,(next,cached)=>{
+    if(stateStream===stream && current===generation && revision===sessionRevision && !sessionMoreLoading)receiveState(next,cached);
+  },value=>{
+    if(stateStream!==stream)return;
+    setStreamConnected('state',value);
+    if(!value && !stream.value) {
+      sessionError=true;sessionLoading=false;renderSessions();
+      if(!$('session-loading').hidden)loadingError();
+    }
+  },()=>{if(stateStream===stream)logout(true);},null,{owner:currentUser?.id,seed,force});
+  stream.generation=current;stream.revision=revision;stateStream=stream;return stream;
+}
+
+function ensureStateStream() {
+  if(!signedIn || refreshing || sessionMoreLoading || document.hidden)return;
+  const params=stateParameters();
+  if(stateStream?.key===params.toString() && stateStream.generation===generation && stateStream.revision===sessionRevision) {
+    stateStream.resume();return;
+  }
+  const seed=stateStream?.export();stateStream?.close();createStateStream(params,seed);
+}
+
+function refresh() {
+  if(!signedIn || sessionMoreLoading)return Promise.resolve();
+  if(refreshing)return refreshPromise;
+  refreshing=true;
+  const current=generation,request=++refreshRequest,seed=stateStream?.export();
+  stateStream?.close();
+  const stream=createStateStream(stateParameters(),seed,true);
+  refreshPromise=stream.ready.finally(()=>{
+    if(current===generation && request===refreshRequest){refreshing=false;if(!sessionError)ensureStateStream();}
+  });
   return refreshPromise;
 }
 
@@ -176,7 +222,7 @@ async function loadMoreSessions() {
   if (!signedIn || sessionLoading || sessionMoreLoading || (!sessionHasMore && !sessionError)) return;
   if (!sessionCursor) { sessionError = false; refresh(); return; }
   const current = generation, revision = sessionRevision;
-  sessionMoreLoading = true; sessionError = false; renderSessionPager();
+  sessionMoreLoading = true; sessionError = false; stateStream?.pause(); renderSessionPager();
   try {
     if (refreshing) await refreshPromise;
     if (current !== generation || revision !== sessionRevision || !sessionCursor) return;
@@ -194,7 +240,7 @@ async function loadMoreSessions() {
   } catch (error) {
     if (current === generation && revision === sessionRevision) { sessionError = true; toast(error.message); }
   } finally {
-    if (current === generation && revision === sessionRevision) { sessionMoreLoading = false; renderSessionPager(); }
+    if (current === generation && revision === sessionRevision) { sessionMoreLoading = false; renderSessionPager(); ensureStateStream(); }
   }
 }
 
@@ -324,7 +370,7 @@ async function saveSessionSettings(id,settings) {
     // Discard reads started before the write so they cannot restore stale names.
     sessionRevision++; refreshRequest++; refreshing = false; conversationRequest++;
     sessionMoreLoading = false;
-    const apply = agent => agent.id === reply.id ? {...agent,custom_title:reply.custom_title,favorite:reply.favorite} : agent;
+    const apply = agent => agent.id === reply.id ? {...agent,custom_title:reply.custom_title,favorite:reply.favorite,model:reply.model} : agent;
     state.agents = state.agents.map(apply); sessionRows = sessionRows.map(apply);
     if (sessionOrganization === 'favorites') sessionRows = sessionRows.filter(agent => agent.favorite);
     renderSessions(); renderHeader();
@@ -362,6 +408,9 @@ function selectAgent(id,closeSidebar=true,load=true) {
   window.RelayVoice?.cancel();
   closeFilePreview(false);
   if (selected) { drafts.set(selected, $('prompt').value); sessionStorage.setItem('relay-draft:' + selected, $('prompt').value); }
+  saveConversationView();clearTimeout(conversationSaveTimer);
+  conversationStream?.close(); conversationStream = null; suppressedMessages.clear();
+  setStreamConnected('conversation',false);
   selected = id; conversationRequest++; messages = new Map(); activeJobs = []; approvals = []; renderApprovals(); firstMessages = true;
   $('messages').replaceChildren(); $('new-messages').hidden = true; $('load-older').hidden = true;
   $('prompt').value = drafts.get(id) ?? sessionStorage.getItem('relay-draft:' + id) ?? '';
@@ -379,6 +428,7 @@ function selectAgent(id,closeSidebar=true,load=true) {
 function renderHeader() {
   const agent = state.agents.find(a => a.id === selected);
   $('share-conversation').hidden = !agent;
+  $('session-files').hidden = !agent;
   const device = state.devices.find(d => d.id === agent?.device_id);
   const filteredDevice = state.devices.find(d => d.id === deviceFilter);
   $('empty-description').textContent = filteredDevice ? `${filteredDevice.name} 还没有同步到会话。可在这台设备上新建会话，或切换其他设备。` : '选择已有会话，或在任意设备上新建会话。';
@@ -418,9 +468,15 @@ function renderHeader() {
   $('permission-control').hidden = mode.hidden;
   $('permission-label').textContent = {full:'完全访问',ask:'按需审批',device:'设备默认'}[mode.value];
   $('permission-control').title = capable && mode.value !== 'device' ? $('permission-note').textContent : mode.title;
+  const model = pendingModels.get(selected) ?? agent?.model ?? '';
+  renderModelOptions('session-model',device,agent?.kind,model);
+  $('model-control').hidden = !agent;
+  $('session-model').disabled ||= sessionSettingsSaving.has(selected);
+  $('model-label').textContent = $('session-model').selectedOptions[0]?.textContent || '默认模型';
+  $('model-control').title = !device?.capabilities.model_selection ? '请升级目标设备 Relay 至 0.7.5 并重启，以选择模型' : busy ? '正在回复中追加消息会沿用当前模型；所选模型从下一轮生效' : '从下一条消息生效；默认模型沿用 Agent 自己的设置';
   $('prompt').disabled = !agent || !!readOnly;
   resizePrompt();
-  $('send-button').disabled = !!window.RelayVoice?.active() || sending || uploadingAttachments > 0 || !agent || readOnly || upgradeRequired || (!$('prompt').value.trim() && !(attachmentDrafts.get(selected)?.length));
+  $('send-button').disabled = !!window.RelayVoice?.active() || sending || sessionSettingsSaving.has(selected) || uploadingAttachments > 0 || !agent || readOnly || upgradeRequired || (!$('prompt').value.trim() && !(attachmentDrafts.get(selected)?.length));
   window.RelayVoice?.render();
   $('attach-image').disabled = sending || uploadingAttachments > 0 || !agent || readOnly || !(device?.capabilities.image_input || device?.capabilities.file_input);
   $('image-input').disabled = $('attach-image').disabled;
@@ -442,28 +498,98 @@ function resizePrompt() {
   prompt.style.height = prompt.scrollHeight + 'px';
 }
 
-async function loadConversation(before) {
-  if (!selected || !signedIn) return;
-  const id = selected, current = generation, request = ++conversationRequest;
-  const reply = await api(`agents/${encodeURIComponent(id)}/messages${before ? '?before=' + encodeURIComponent(before) : ''}`);
-  if (selected !== id || generation !== current || request !== conversationRequest) return;
+function receiveConversation(reply, before, snapshot=false) {
   const scroller = $('message-scroll');
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 100;
   const oldHeight = scroller.scrollHeight, oldTop = scroller.scrollTop;
   let changed = false;
-  for (const id of reply.suppressed_message_ids || []) messages.delete(id);
-  for (const message of reply.messages) {
-    if (JSON.stringify(messages.get(message.id)) !== JSON.stringify(message)) changed = true;
-    messages.set(message.id, message);
+  let incoming=reply.messages;
+  if (snapshot && reply.metadata.message_ids) {
+    const ids = new Set(reply.metadata.message_ids);
+    for (const id of messages.keys()) if (!ids.has(id)) { messages.delete(id); changed = true; }
+    // After a long disconnect, cached history and the latest page may have a gap.
+    // Reset to the new page so pagination can recover every intervening message.
+    const loaded = new Set([...messages.keys(),...reply.messages.map(message => message.id)]);
+    let started = false,lastGap=-1,index=0;
+    for (const id of ids) {
+      if (loaded.has(id)) started = true;
+      else if (started) lastGap=index;
+      index++;
+    }
+    if(lastGap>=0) {
+      const suffix=new Set([...ids].slice(lastGap+1));
+      incoming=incoming.filter(message=>suffix.has(message.id));
+      messages.clear();firstMessages=true;changed=true;
+    }
   }
-  activeJobs = reply.active_jobs;
-  approvals = reply.approvals || [];
-  if (before || firstMessages) $('load-older').hidden = !reply.has_more;
+  for (const id of reply.removed_ids || reply.suppressed_message_ids || []) suppressedMessages.add(id);
+  for (const id of suppressedMessages) { if (messages.delete(id)) changed = true; }
+  for (let message of incoming) {
+    if (before && suppressedMessages.has(message.id)) continue;
+    if (before) message = conversationStream?.known.get(message.id) || message;
+    suppressedMessages.delete(message.id);
+    if (JSON.stringify(messages.get(message.id)) !== JSON.stringify(message)) changed = true;
+    messages.set(message.id,message);
+  }
+  const metadata = reply.metadata || reply;
+  if (!before && Object.hasOwn(metadata,'active_jobs')) activeJobs = metadata.active_jobs;
+  if (!before && Object.hasOwn(metadata,'approvals')) approvals = metadata.approvals || [];
+  if (before || firstMessages) $('load-older').hidden = !metadata.has_more;
   renderMessages(); renderApprovals(); renderHeader();
   if (before) scroller.scrollTop = oldTop + scroller.scrollHeight - oldHeight;
-  else if (firstMessages || atBottom) scrollBottom();
+  else if (!loadingOlder && (firstMessages || atBottom)) scrollBottom();
   else if (changed) $('new-messages').hidden = false;
   firstMessages = false;
+}
+
+function saveConversationView() {
+  if(!selected || conversationStream?.agent!==selected || !conversationStream.initialized || !conversationStream.cursor)return;
+  const value=conversationStream.export();
+  value.ui={scrollTop:$('message-scroll').scrollTop,hasMore:!$('load-older').hidden,newMessages:!$('new-messages').hidden,suppressed:[...suppressedMessages]};
+  window.RelayViewCache.put(currentUser?.id,'conversation',selected,value);
+}
+function scheduleConversationSave() {
+  clearTimeout(conversationSaveTimer);conversationSaveTimer=setTimeout(saveConversationView,150);
+}
+function ensureConversationStream() {
+  if(!selected || !signedIn)return null;
+  if(conversationStream?.agent===selected)return conversationStream;
+  saveConversationView();conversationStream?.close();
+  const id=selected,current=generation;
+  const stream=new window.RelayConversationStream(id,(reply,snapshot)=>{
+    if(conversationStream===stream && selected===id && generation===current)receiveConversation(reply,false,snapshot);
+  },value=>{
+    if(conversationStream===stream && selected===id && generation===current)setStreamConnected('conversation',value);
+  },()=>{if(generation===current)logout(true);},{owner:currentUser?.id,onSave:()=>{
+    if(conversationStream===stream)scheduleConversationSave();
+  },onRestore:cached=>{
+    if(conversationStream!==stream || selected!==id || generation!==current)return;
+    suppressedMessages=new Set(cached.ui?.suppressed || []);
+    receiveConversation({messages:cached.messages,metadata:cached.metadata},false);
+    if(cached.ui) {
+      $('load-older').hidden=!cached.ui.hasMore;$('new-messages').hidden=!cached.ui.newMessages;
+      requestAnimationFrame(()=>{if(conversationStream===stream)$('message-scroll').scrollTop=cached.ui.scrollTop;});
+    }
+  }});
+  conversationStream=stream;
+  if(document.hidden)stream.pause();return stream;
+}
+
+async function loadConversation(before) {
+  if (!selected || !signedIn) return;
+  if (!before) {
+    const stream = ensureConversationStream();
+    if (stream) await stream.ready;
+    for (const id of suppressedMessages) messages.delete(id);
+    renderMessages();
+    return;
+  }
+  const id = selected, current = generation, request = ++conversationRequest;
+  const reply = await api(`agents/${encodeURIComponent(id)}/messages${before ? '?before=' + encodeURIComponent(before) : ''}`);
+  if (selected !== id || generation !== current || request !== conversationRequest) return;
+  conversationStream?.remember(reply.messages,reply.message_versions);
+  receiveConversation(reply,before);
+  scheduleConversationSave();
 }
 
 function renderApprovals() {
@@ -495,6 +621,14 @@ $('permission-mode').addEventListener('change',() => {
   }
   renderHeader();
 });
+$('session-model').addEventListener('change',async () => {
+  const id = selected, model = $('session-model').value, account = generation;
+  if (!id) return;
+  pendingModels.set(id,model);
+  try { await saveSessionSettings(id,{model}); }
+  catch(error) { toast(error.message); }
+  finally { if (account === generation) { pendingModels.delete(id); renderHeader(); } }
+});
 $('approval-list').addEventListener('click',async event => {
   const button = event.target.closest('[data-approval]');
   if (!button) return;
@@ -524,6 +658,11 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   tokens[index].attrSet('target','_blank');
   tokens[index].attrSet('rel','noopener noreferrer');
   return renderer.renderToken(tokens,index,options);
+};
+markdown.renderer.rules.code_inline = (tokens,index,options,env) => {
+  const text=tokens[index].content, link=env.fileContext?.deviceId && pathFromCode(text,env.fileContext);
+  const code='<code>'+esc(text)+'</code>';
+  return link ? '<a href="#file-preview" data-file-link="'+esc(JSON.stringify(link))+'" title="'+esc(link.path)+'">'+code+'</a>' : code;
 };
 markdown.renderer.rules.fence = (tokens, index, options, env) => {
   const token = tokens[index];
@@ -605,6 +744,7 @@ function renderMessages() {
   renderMath(container);
   renderDiagrams(container);
   $('thread-empty').hidden = visible.length > 0;
+  if (filePreview?.mode === 'session') renderSessionFiles(filePreview);
 }
 
 function scrollBottom() {
@@ -620,7 +760,25 @@ function options(id, values) {
   if (values.some(d => d.id === old)) select.value = old;
   else if (values.length) select.value = values[0].id;
 }
-function updateOptions() { options('agent-device',state.devices); options('file-device',state.devices); }
+function renderModelOptions(id,device,kind,value='') {
+  const select = $(id), supported = !!device?.capabilities.model_selection;
+  const models = device?.capabilities.models?.[kind] || [];
+  const choices = [{id:'',name:'默认模型'},...models.filter(model => model.id && model.id !== 'default')];
+  if (value && !choices.some(model => model.id === value)) choices.push({id:value,name:value});
+  const html = choices.map(model => `<option value="${esc(model.id)}">${esc(model.name || model.id)}</option>`).join('');
+  if (select.dataset.options !== html) { select.innerHTML = html; select.dataset.options = html; }
+  select.value = value;
+  select.disabled = !supported;
+}
+function renderNewSessionModel() {
+  const device = state.devices.find(d => d.id === $('agent-device').value), kind = $('agent-kind').value;
+  const key = device?.id + ':' + kind, select = $('agent-model');
+  const value = select.dataset.key === key ? select.value : '';
+  select.dataset.key = key;
+  renderModelOptions('agent-model',device,kind,value);
+  $('agent-model-help').textContent = !device?.capabilities.model_selection ? '升级设备端 Relay 至 0.7.5 后可选择模型。' : !(device?.capabilities.models?.[kind]?.length) ? '正在读取目标设备的模型列表；默认模型仍可正常使用。' : '默认模型沿用 Agent 自己的设置，可在会话中切换。';
+}
+function updateOptions() { options('agent-device',state.devices); options('file-device',state.devices); if ($('agent-dialog').open) renderNewSessionModel(); }
 
 function renderDevices() {
   $('device-count').textContent = state.devices.length;
@@ -643,7 +801,7 @@ function toggleSidebar(open) { $('sidebar').classList.toggle('open',open); $('si
 function currentDevice() { return deviceFilter || (sessionOrganization === 'directory' ? directoryScope()?.device_id : '') || state.agents.find(a => a.id === selected)?.device_id || state.devices[0]?.id || ''; }
 function newSession() {
   if (!state.devices.length) { $('devices-dialog').showModal(); return; }
-  updateOptions(); $('agent-device').value = currentDevice(); suggestDirectory(); $('agent-dialog').showModal();
+  updateOptions(); $('agent-device').value = currentDevice(); $('agent-model').dataset.key = ''; renderNewSessionModel(); suggestDirectory(); $('agent-dialog').showModal();
 }
 async function suggestDirectory() {
   cancelDirectoryBrowse(); $('directory-browser').hidden = true;
@@ -748,7 +906,8 @@ $('session-items').addEventListener('click',event => {
 $('new-agent').addEventListener('click',newSession); $('empty-new-agent').addEventListener('click',newSession);
 $('devices-button').addEventListener('click',() => { toggleSidebar(false); $('devices-dialog').showModal(); });
 $('files-button').addEventListener('click',() => { $('file-device').value = currentDevice(); toggleSidebar(false); $('files-dialog').showModal(); });
-$('agent-device').addEventListener('change',suggestDirectory);
+$('agent-device').addEventListener('change',() => { suggestDirectory(); renderNewSessionModel(); });
+$('agent-kind').addEventListener('change',renderNewSessionModel);
 $('browse-agent-directory').addEventListener('click',() => browseDirectory($('agent-cwd').value.trim() || state.devices.find(d => d.id === $('agent-device').value)?.capabilities.home || '/'));
 $('recent-directory-items').addEventListener('click',event => {
   const button = event.target.closest('[data-recent-directory]');
@@ -766,17 +925,24 @@ $('agent-form').addEventListener('submit',e => {
   submit(e.currentTarget,async () => {
     const cwd = $('agent-cwd').value.trim(), kind = $('agent-kind').value;
     const name = `${kind} · ${cwd.replace(/\/$/,'').split('/').pop().slice(0,35)} · ${Date.now().toString(36)}`;
-    const agent = await api('agents',{device:$('agent-device').value,kind,name,cwd});
+    const agent = await api('agents',{device:$('agent-device').value,kind,name,cwd,model:$('agent-model').value});
     const device = state.devices.find(d => d.id === agent.device_id);
     const created = {...agent,device_name:device.name,last_activity:agent.created_at};
-    state.agents.push(created); sessionRows.unshift(created);
-    $('agent-dialog').close();
-    if (deviceFilter && deviceFilter !== agent.device_id) setDeviceFilter(agent.device_id);
-    sessionOrganization = 'directory'; sessionStorage.setItem('relay-session-organization','directory');
     sessionRevision++; refreshRequest++; refreshing = false;
+    stateStream?.close();
+    state.agents = [created,...state.agents.filter(item=>item.id!==created.id)];
+    $('agent-dialog').close();
+    if (deviceFilter && deviceFilter !== agent.device_id) {
+      deviceFilter = agent.device_id; sessionStorage.setItem('relay-device-filter',deviceFilter);
+    }
+    sessionOrganization = 'directory'; sessionStorage.setItem('relay-session-organization','directory');
     sessionMoreLoading = sessionLoading = sessionError = false; sessionHasMore = false;
     clearTimeout(searchTimer); $('search').value = '';
     activeDirectory = directoryKey(created); directoryExpanded = true; sessionThrough = sessionCursor = null;
+    const previousDirectory = state.directories?.find(entry=>directoryKey(entry)===activeDirectory);
+    const directory = {device_id:created.device_id,cwd:created.cwd,session_count:Number(previousDirectory?.session_count || 0)+1,last_activity:created.last_activity};
+    state.directories = [directory,...(state.directories || []).filter(entry=>directoryKey(entry)!==activeDirectory)];
+    state.active_directory = directory;
     sessionRows = [created];
     sessionStorage.setItem('relay-active-directory',activeDirectory);
     renderDeviceFilter(); selectAgent(agent.id); $('prompt').focus(); await refresh();
@@ -794,10 +960,10 @@ $('prompt').addEventListener('keydown',e => {
 $('send-form').addEventListener('submit',async e => {
   e.preventDefault();
   const text = $('prompt').value.trim(), id = selected, attachments = [...(attachmentDrafts.get(selected)||[])];
-  if (window.RelayVoice?.active() || (!text && !attachments.length) || uploadingAttachments || !id || sending || $('prompt').disabled) return;
+  if (window.RelayVoice?.active() || (!text && !attachments.length) || uploadingAttachments || !id || sending || sessionSettingsSaving.has(id) || $('prompt').disabled) return;
   sending = true; renderHeader();
   try {
-    await api('jobs',{kind:'prompt',agent:id,prompt:text,images:attachments.filter(isImageAttachment).map(item=>item.id),files:attachments.filter(item=>!isImageAttachment(item)).map(item=>item.id),permission_mode:$('permission-mode').hidden ? 'device' : $('permission-mode').value});
+    await api('jobs',{kind:'prompt',agent:id,prompt:text,images:attachments.filter(isImageAttachment).map(item=>item.id),files:attachments.filter(item=>!isImageAttachment(item)).map(item=>item.id),permission_mode:$('permission-mode').hidden ? 'device' : $('permission-mode').value,model:$('session-model').value});
     attachmentDrafts.set(id,(attachmentDrafts.get(id)||[]).filter(img=>!attachments.some(sent=>sent.id===img.id)));
     if (selected === id && $('prompt').value.trim() === text) { $('prompt').value = ''; drafts.delete(id); sessionStorage.removeItem('relay-draft:' + id); }
     if (selected === id) { await loadConversation(); scrollBottom(); if (!matchMedia('(pointer: coarse)').matches) $('prompt').focus(); }
@@ -855,10 +1021,17 @@ document.addEventListener('click',async e => {
   } catch(error) { toast(error.message); }
 });
 document.addEventListener('keydown',e => { if (e.key === 'Escape') toggleSidebar(false); });
-document.addEventListener('visibilitychange',() => { if (!document.hidden) refresh(); });
-$('connect-code').textContent = `请阅读 ${location.origin}/install-agent.md，帮我安装并连接 Relay CLI 和 agent-bridge skill，设置后台自启并同步整机会话，令牌优先复用本机已有配置，没有则提示我在终端隐藏输入。`;
+document.addEventListener('visibilitychange',() => {
+  if (document.hidden) { conversationStream?.pause(); stateStream?.pause(); }
+  else { conversationStream?.resume(); ensureStateStream(); }
+});
+window.addEventListener('pagehide',() => { saveConversationView();conversationStream?.pause();stateStream?.pause();window.RelayViewCache.flush(); });
+$('message-scroll').addEventListener('scroll',scheduleConversationSave,{passive:true});
+window.addEventListener('pageshow',() => { if (!document.hidden) { conversationStream?.resume(); ensureStateStream(); } });
+$('connect-code').textContent = `请阅读 ${window.RelayPublicConfig?.server || location.origin}/install-agent.md，帮我安装并连接 Relay CLI 和 agent-bridge skill，设置后台自启并同步整机会话，令牌优先复用本机已有配置，没有则提示我在终端隐藏输入。`;
 if (selected) $('prompt').value = sessionStorage.getItem('relay-draft:' + selected) || '';
-setInterval(() => { if (!document.hidden) refresh(); },1000);
+// Detect local subscription changes (selection, pagination, preview) without polling state.
+setInterval(ensureStateStream,1000);
 
 const isImageAttachment = item => item.id.startsWith('img_');
 function renderAttachments() {
@@ -976,15 +1149,73 @@ document.addEventListener('focusin',event=>{
 });
 updateViewport();
 
-let shareTarget=null,shareRequest=0;
+let shareTarget=null,shareRequest=0,sharePicker=null,shareSubmitting=false;
 function sharePath(target) {return target.type==='file'?'file-shares':`agents/${encodeURIComponent(target.id)}/shares`;}
 function openFileShare(id,name) {openShare({type:'file',id,name});}
 function openShare(target) {
   shareTarget=target;$('share-title').textContent=target.type==='file'?'分享文件':'分享会话';
-  $('share-description').textContent=target.type==='file'?`分享「${target.name||'文件'}」的当前版本，持有链接的人无需登录即可预览或下载。之后的文件变化不会加入分享。`:'生成当前会话的只读快照，包含消息和上传附件。持有链接的人无需登录即可查看，后续新消息不会加入分享。';
+  sharePicker={items:new Map(),chosen:new Set(),before:null,more:true,loading:false,loaded:false};shareSubmitting=false;
+  $('share-dialog').classList.toggle('conversation-share',target.type==='conversation');
+  $('share-scope').hidden=target.type==='file';$('share-scope').querySelector('[value="all"]').checked=true;
+  $('share-picker').hidden=true;$('share-messages').replaceChildren();$('share-picker-status').textContent='';
+  clearShareResult();updateShareSelection();
+  $('share-description').textContent=target.type==='file'?`分享「${target.name||'文件'}」的当前版本，持有链接的人无需登录即可预览或下载。之后的文件变化不会加入分享。`:'分享整个会话或选中的消息。持有链接的人无需登录即可查看，后续新消息不会加入分享。';
   $('share-list').textContent='正在加载…';$('share-dialog').showModal();
   loadShares().catch(error=>{if($('share-dialog').open)$('share-list').textContent=error.message;});
 }
+function clearShareResult() {$('share-link').value='';$('share-result').hidden=true;delete $('share-result').dataset.id;}
+function selectingShareMessages() {return shareTarget?.type==='conversation'&&$('share-scope').querySelector('[value="selected"]').checked;}
+function updateShareSelection() {
+  const picker=sharePicker,count=picker?.chosen.size||0;
+  $('share-selected-count').textContent=`已选 ${count} 条`;
+  $('share-create').disabled=shareSubmitting||(selectingShareMessages()&&!count);
+  $('share-scope').disabled=shareSubmitting;
+  $('share-select-loaded').disabled=shareSubmitting||!picker?.items.size;
+  $('share-clear-selection').disabled=shareSubmitting||!count;
+  $('share-load-older').disabled=shareSubmitting||!!picker?.loading;
+  $('share-messages').querySelectorAll('input').forEach(input=>{input.disabled=shareSubmitting;});
+}
+function shareMessageKey(message) {const s=message.selection;return JSON.stringify([s.id,s.start,s.end]);}
+function renderShareMessages() {
+  const picker=sharePicker;
+  const items=[...picker.items.entries()].sort((a,b)=>a[1].created_at-b[1].created_at||a[1].selection.id.localeCompare(b[1].selection.id)||a[1].selection.start-b[1].selection.start);
+  $('share-messages').innerHTML=items.map(([key,m])=>{
+    const who=m.role==='user'?'你':kindName(state.agents.find(a=>a.id===shareTarget.id)?.kind);
+    const attachments=[...(m.images||[]),...(m.files||[])].map(f=>f.name).join('、');
+    return `<div class="share-choice"><label><input type="checkbox" data-share-message="${esc(key)}" ${picker.chosen.has(key)?'checked':''} aria-label="选择${esc(who)}的消息：${esc(m.content.slice(0,50)||attachments)}"><span class="share-choice-body"><span class="share-choice-meta"><span>${esc(who)}</span><time>${date(m.created_at)}</time></span><span class="share-choice-excerpt">${esc(m.content.slice(0,240))}</span>${attachments?`<span class="share-choice-files">附件：${esc(attachments)}</span>`:''}</span></label>${m.content.length>160||m.content.split('\n').length>3?`<details><summary>展开全文</summary><pre>${esc(m.content)}</pre></details>`:''}</div>`;
+  }).join('');
+  $('share-load-older').hidden=!picker.more;updateShareSelection();
+}
+async function loadShareMessages() {
+  const picker=sharePicker,target=shareTarget,account=generation;
+  if(!picker||picker.loading||!picker.more||target?.type!=='conversation')return;
+  picker.loading=true;$('share-picker-status').textContent='正在加载消息…';$('share-messages').setAttribute('aria-busy','true');updateShareSelection();
+  try {
+    const reply=await api(`agents/${encodeURIComponent(target.id)}/share-preview${picker.before?'?before='+encodeURIComponent(picker.before):''}`);
+    if(picker!==sharePicker||target!==shareTarget||account!==generation)return;
+    const list=$('share-messages'),oldHeight=list.scrollHeight,oldTop=list.scrollTop,first=!picker.loaded;
+    for(const m of reply.messages){const key=shareMessageKey(m);if(!picker.items.has(key))picker.items.set(key,m);}
+    picker.before=reply.next_before;picker.more=reply.has_more;picker.loaded=true;
+    renderShareMessages();list.scrollTop=first?list.scrollHeight:oldTop+list.scrollHeight-oldHeight;
+    $('share-picker-status').textContent=picker.items.size?'':'没有可分享的消息。';
+  } catch(error) {
+    if(picker===sharePicker&&account===generation){$('share-picker-status').textContent=error.message;$('share-load-older').hidden=false;$('share-load-older').textContent='重试加载';}
+  } finally {
+    if(picker===sharePicker){picker.loading=false;$('share-messages').setAttribute('aria-busy','false');updateShareSelection();}
+  }
+}
+$('share-scope').addEventListener('change',()=>{
+  $('share-picker').hidden=!selectingShareMessages();clearShareResult();updateShareSelection();
+  if(selectingShareMessages()&&!sharePicker.loaded)loadShareMessages();
+});
+$('share-messages').addEventListener('change',event=>{
+  const input=event.target.closest('[data-share-message]');if(!input||!sharePicker)return;
+  if(input.checked)sharePicker.chosen.add(input.dataset.shareMessage);else sharePicker.chosen.delete(input.dataset.shareMessage);
+  clearShareResult();updateShareSelection();
+});
+$('share-select-loaded').addEventListener('click',()=>{for(const key of sharePicker.items.keys())sharePicker.chosen.add(key);clearShareResult();renderShareMessages();});
+$('share-clear-selection').addEventListener('click',()=>{sharePicker.chosen.clear();clearShareResult();renderShareMessages();});
+$('share-load-older').addEventListener('click',()=>{$('share-load-older').textContent='加载更早消息';loadShareMessages();});
 async function loadShares() {
   const target=shareTarget,request=++shareRequest,account=generation;if(!target)return;
   const result=await api(sharePath(target)+(target.type==='file'?'?file='+encodeURIComponent(target.id):''));
@@ -995,16 +1226,19 @@ async function loadShares() {
 $('share-conversation').addEventListener('click',()=>openShare({type:'conversation',id:selected}));
 $('share-image').addEventListener('click',()=>openFileShare($('share-image').dataset.file,$('image-title').textContent));
 $('share-form').addEventListener('submit',async event=>{
-  event.preventDefault();const button=event.currentTarget.querySelector('button'),target=shareTarget,account=generation;
-  button.disabled=true;
+  event.preventDefault();const target=shareTarget,account=generation;
+  if(!target||shareSubmitting||selectingShareMessages()&&!sharePicker.chosen.size)return;
+  const chosen=selectingShareMessages()?{messages:[...sharePicker.chosen].map(key=>sharePicker.items.get(key).selection)}:{};
+  shareSubmitting=true;updateShareSelection();
   try {
-    const share=await api(sharePath(target),{expiresIn:Number($('share-duration').value),...(target.type==='file'?{file:target.id}:{})});
+    const share=await api(sharePath(target),{expiresIn:Number($('share-duration').value),...(target.type==='file'?{file:target.id}:chosen)});
     if(account!==generation||target!==shareTarget||!$('share-dialog').open)return;
     $('share-link').value=location.origin+share.path;$('share-result').dataset.id=share.id;$('share-result').hidden=false;
     $('share-result-note').textContent=`${date(share.expires_at)} 到期 · ${share.file?size(share.file.size):share.message_count+' 条消息'}`;
+    $('share-result').scrollIntoView({block:'nearest'});
     await loadShares();
   } catch(error){if(account===generation)toast(error.message);}
-  finally{button.disabled=false;}
+  finally{if(target===shareTarget){shareSubmitting=false;updateShareSelection();}}
 });
 $('copy-share').addEventListener('click',async()=>{
   try{await navigator.clipboard.writeText($('share-link').value);toast('分享链接已复制');}
@@ -1016,4 +1250,4 @@ $('share-list').addEventListener('click',async event=>{
   try{await api(`shares/${encodeURIComponent(button.dataset.revokeShare)}/revoke`,{});if($('share-result').dataset.id===button.dataset.revokeShare){$('share-link').value='';$('share-result').hidden=true;}await loadShares();toast('分享已撤销');}
   catch(error){toast(error.message);button.disabled=false;}
 });
-$('share-dialog').addEventListener('close',()=>{shareTarget=null;shareRequest++;$('share-link').value='';$('share-result').hidden=true;$('share-list').replaceChildren();});
+$('share-dialog').addEventListener('close',()=>{shareTarget=null;sharePicker=null;shareSubmitting=false;shareRequest++;clearShareResult();$('share-messages').replaceChildren();$('share-list').replaceChildren();});

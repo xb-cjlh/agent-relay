@@ -36,9 +36,10 @@ pub fn normalize_server(value: &str) -> Result<String> {
         || u.password().is_some()
         || u.query().is_some()
         || u.fragment().is_some()
+        || u.path() != "/"
         || (u.scheme() != "https" && !(u.scheme() == "http" && local))
     {
-        bail!("服务端需使用 HTTPS；本机开发可使用 http://127.0.0.1")
+        bail!("请输入不带路径的 HTTPS 服务地址；本机开发可使用 http://127.0.0.1:端口")
     }
     Ok(u.as_str().trim_end_matches('/').to_string())
 }
@@ -312,7 +313,8 @@ pub fn segment(s: &str) -> String {
     percent_encoding::utf8_percent_encode(s, ESCAPE).to_string()
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Filter {
     pub device: String,
     pub query: String,

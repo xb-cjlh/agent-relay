@@ -7,7 +7,7 @@ const privateFile=standalone&&/^(file|att|img)_[A-Za-z0-9]+$/.test(token);
 if(standalone)document.body.classList.add('standalone-file');
 if(privateFile)$('share-access').textContent='文件预览';
 let expiresAt=0,before=null,kind='',expired=false,expiryTimer;
-let sharedFile=null,fileObjectUrl=null,previewRequest=null;
+let sharedFile=null,fileObjectUrl=null,previewRequest=null,renderedFileHash=null;
 const markdown=window.markdownit({html:false,breaks:true,linkify:true}).disable('image');
 markdown.use(markdownMath);
 markdown.renderer.rules.link_open=(tokens,index,options,env,renderer)=>{
@@ -36,7 +36,7 @@ const size=value=>value>=1048576?(value/1048576).toFixed(1)+' MiB':value>=1024?(
 
 function unavailable(message=privateFile?'文件不可用或已过期':'分享链接已失效或不存在') {
   expired=true;document.title='Relay · 分享';clearTimeout(expiryTimer);clearDiagrams();$('share-messages').replaceChildren();
-  previewRequest?.abort();previewRequest=null;sharedFile=null;
+  previewRequest?.abort();previewRequest=null;sharedFile=null;renderedFileHash=null;
   if(fileObjectUrl)URL.revokeObjectURL(fileObjectUrl);fileObjectUrl=null;
   $('shared-file-content').replaceChildren();$('shared-file').hidden=true;
   $('share-title').textContent='分享内容';$('share-meta').textContent='';
@@ -105,9 +105,11 @@ async function load(older=false) {
   } finally{$('share-older').disabled=false;}
 }
 async function previewSharedFile() {
-  previewRequest?.abort();const request=new AbortController();previewRequest=request;
-  if(fileObjectUrl)URL.revokeObjectURL(fileObjectUrl);fileObjectUrl=null;
-  const file=sharedFile,container=$('shared-file-content');container.textContent='正在加载预览…';
+  previewRequest?.abort();previewRequest=null;
+  if(renderedFileHash===sharedFile.sha256)return;
+  const request=new AbortController();previewRequest=request;
+  const file=sharedFile,container=$('shared-file-content');
+  if(!renderedFileHash)container.textContent='正在加载预览…';
   try {
     const grant=await api('file/url');if(expired||request!==previewRequest)return;
     const local=privateFile&&grant.storage==='local';
@@ -126,33 +128,42 @@ async function previewSharedFile() {
     const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',data))].map(x=>x.toString(16).padStart(2,'0')).join('');
     if(length!==file.size||digest!==file.sha256)throw new Error('文件校验失败，请重试');
     if(expired||request!==previewRequest)return;
-    container.replaceChildren();
     document.body.classList.toggle('html-file',/\.html?$/i.test(file.name));
-    if(renderHtmlFile(container,{name:file.name,data}))return;
+    if(renderHtmlFile(container,{name:file.name,data})){renderedFileHash=digest;return;}
+    const previousUrl=fileObjectUrl;fileObjectUrl=null;
+    if(previousUrl)URL.revokeObjectURL(previousUrl);
     const ext=file.name.split('.').pop().toLowerCase();
     const mime={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',bmp:'image/bmp'}[ext];
     if(mime) {
-      const img=document.createElement('img');img.alt=file.name;
+      let img=container.querySelector(':scope > img');
+      if(!img){img=document.createElement('img');container.replaceChildren(img);}
+      img.alt=file.name;
       fileObjectUrl=URL.createObjectURL(new Blob([data],{type:mime}));img.src=fileObjectUrl;
       img.onerror=()=>{if(!expired)container.textContent='浏览器无法预览此图片，请下载原文件查看。';};
-      container.append(img);return;
+      renderedFileHash=digest;return;
     }
+    const next=document.createElement('div');
     const source=previewText(data);
-    if(!source){container.textContent='此格式暂不支持预览，可下载原文件查看。';return;}
+    if(!source){next.textContent='此格式暂不支持预览，可下载原文件查看。';patchFilePreview(container,next);renderedFileHash=digest;return;}
     if(source.truncated) {
       const note=document.createElement('p');note.className='file-preview-notice';
-      note.textContent='文件较长，仅预览前 256 KiB / 5000 行，下载可获取完整原文件。';container.append(note);
+      note.textContent='文件较长，仅预览前 256 KiB / 5000 行，下载可获取完整原文件。';next.append(note);
     }
     if(['md','markdown','mdown'].includes(ext)) {
       const article=document.createElement('article');article.className='file-markdown message assistant';
       article.innerHTML='<div class="message-body">'+markdown.render(source.text,{source:source.text})+'</div>';
-      container.append(article);renderMath(article);renderDiagrams(article);
+      next.append(article);renderMath(article);patchFilePreview(container,next);renderDiagrams(container);
     } else {
       const pre=document.createElement('pre');pre.className='file-source';
-      pre.innerHTML=source.text.split('\n').map(line=>`<span class="file-source-line">${esc(line)||'\n'}</span>`).join('');container.append(pre);
+      pre.innerHTML=source.text.split('\n').map(line=>`<span class="file-source-line">${esc(line)||'\n'}</span>`).join('');next.append(pre);patchFilePreview(container,next);
     }
+    renderedFileHash=digest;
   } catch(error) {
-    if(!expired&&request===previewRequest){container.textContent=error.message;$('share-retry').hidden=false;}
+    if(!expired&&request===previewRequest){
+      if(!renderedFileHash)container.textContent=error.message;
+      else{$('share-status').textContent=error.message;$('share-status').hidden=false;}
+      $('share-retry').hidden=false;
+    }
   }
 }
 function download(grant,name) {

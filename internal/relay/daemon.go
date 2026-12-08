@@ -211,7 +211,10 @@ func runDaemon(ctx context.Context, admin *Client, name string, roots []string, 
 	caps := M{"codex": codexErr == nil, "claude": claudeErr == nil, "writable": writable, "discovery_scope": scope, "access_scope": "user", "home": home, "relay_version": Version, "image_input": true, "file_input": true, "codex_permissions": true, "claude_permissions": true, "unlimited_tasks": true, "conditional_files": true, "direct_file_upload": true, "session_titles": true, "codex_steering": true}
 	discoveryRoots := roots
 	caps["directory_browser"] = true
+	caps["directory_files"] = true
 	caps["file_watch"] = true
+	caps["model_selection"] = true
+	models := startModelCatalog(ctx)
 	// Legacy roots is a compatibility field for old servers, not a user setting.
 	if !virtual {
 		roots = []string{"/"}
@@ -249,6 +252,12 @@ func runDaemon(ctx context.Context, admin *Client, name string, roots []string, 
 	}
 	name = str(state["name"])
 	client, _ := NewClient(admin.Server, str(state["token"]))
+	direct, directErr := startDirectFiles(str(state["id"]), str(state["token"]))
+	if directErr == nil {
+		defer direct.close()
+	} else {
+		fmt.Fprintln(os.Stderr, "局域网文件加速暂不可用；继续使用云端传输")
+	}
 	fmt.Printf("设备 %s 已连接，ID: %s，会话发现: %s，访问范围: 当前系统用户可访问的所有目录\n", name, str(state["id"]), scope)
 	tasks := map[string]*Task{}
 	monitor := newFileMonitor(ctx, client, base)
@@ -281,6 +290,10 @@ func runDaemon(ctx context.Context, admin *Client, name string, roots []string, 
 		}
 		_, sharedErr := os.Stat(codexSocket())
 		caps["codex_steering"] = sharedErr == nil
+		caps["models"] = models.snapshot()
+		if direct != nil {
+			caps["direct_files"] = direct.capabilities()
+		}
 		reply, e := client.Request("POST", "/api/device/poll", M{"processes": discover(), "active": active, "capacity": capacity, "steer_capacity": 4, "roots": roots, "capabilities": caps, "sessions": mirror.scan(), "machine_id": machine})
 		if e == nil {
 			monitor.update(arr(reply["file_watches"]))

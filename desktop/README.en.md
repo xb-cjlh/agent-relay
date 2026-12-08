@@ -1,72 +1,76 @@
 # Relay for Mac
 
-[中文](README.md)
+[简体中文](README.md)
 
-A Rust macOS client for an existing Relay server. Navigation, account controls, the composer, networking, and local file access are native. System WebKit renders messages and documents; the app does not load the hosted website or run a local HTTP server.
+Loads the existing Relay web interface in macOS WebKit. A private Rust process adds local file access and automatic LAN transfers; conversations, approvals, attachments, sharing and accounts keep using the web application.
 
-## Install
+![Existing web interface and local preview with fixture data](screenshots/web-preview.png)
 
-Open `Relay-0.1.0-universal.dmg` and drag Relay to Applications. Supports Apple Silicon, Intel, and macOS 11+. This preview is ad-hoc signed, without Apple notarization. If macOS blocks the first launch, use **System Settings → Privacy & Security → Open Anyway**.
+## Install and sign in
 
-The app restores a saved Keychain credential or imports the server and SK from `~/.config/agent-manager/config.json`. Native screens also support email/password or SK login, registration, verification codes, password reset, and SK management. Credentials are saved only to Keychain when requested.
+[Download Relay for Mac](https://relay.chaojibot.com/downloads/mac). The login screen, sidebar and [installation guide](https://relay.chaojibot.com/docs/) also include this public download link.
 
-Existing Go daemons continue discovering sessions and executing work. No device registration or daemon restart is required. Open **Devices** for CLI and skill setup instructions for a new machine.
+Open `Relay-0.3.2-universal.dmg` and drag Relay into Applications. Requires macOS 13+; supports Apple Silicon and Intel. Preview builds use an ad-hoc signature and are not notarized. If macOS blocks the first launch, choose **Open Anyway** in System Settings → Privacy & Security.
 
-## Features
+Sign in using your existing Relay email and password. WebKit stores the browser session. Valid browser sessions saved by the previous client are migrated when available; an SK-only installation requires a normal web login. SKs are never exchanged for browser credentials. Set a self-hosted server directly on the login page with **服务地址 → 连接**, or use **Relay → 服务地址…** (⌘,) or the menu bar icon. Saving switches immediately and persists across restarts. First launch uses existing desktop settings, then CLI configuration, then `https://relay.chaojibot.com`. `open -a Relay --args --server https://relay.example.com` remains a temporary override. Switching closes old file windows and releases local previews; accounts and credentials are not transferred. Sign in separately to each server. Device daemon settings are unaffected.
 
-- Device switching, search, working-directory filters, favorites, native titles, and renaming.
-- Live conversations, older-message and session pagination, per-session drafts, messages during execution, manual stop, permission modes and approvals for Codex and Claude Code.
-- New sessions with recent folders, local and remote directory browsing.
-- File selection, drag and drop, clipboard images, image compression, OSS uploads, previews and original downloads.
-- Markdown, code blocks, tables, formulas, Mermaid pan/zoom/fit/fullscreen, and sandboxed HTML with inline scripts.
-- File links, side previews, fullscreen, separate document windows, Finder reveal for local files.
-- Conversation and file sharing with expiry (1 hour to 30 days), share lists and revocation.
-- Hold-to-talk using macOS speech recognition; release to append an editable transcript to the original draft. Audio is not uploaded to Relay.
-- Notification inbox, read state, history, and system notifications only when an Agent explicitly sends one.
+## Automatic file routing
 
-Enable system notifications to keep Relay in the menu bar after closing its window. Quit from the menu bar to stop it completely. Notifications are polled while the app runs; delivery pauses while the app is fully quit or the Mac sleeps. Historical unread messages are not displayed as new alerts at startup. Hosted Web Push remains separately available. Task completion never triggers automatic notifications.
+Click a file link in a conversation. Relay selects the route automatically:
 
-Uploads follow server limits: up to 8 attachments, including at most 4 images; 16 MiB per ordinary file and 32 MiB combined. Images are reduced to at most 2048 pixels and approximately 1 MiB, then uploaded directly using OSS presigned URLs.
+| Source | Transfer | Change detection |
+| --- | --- | --- |
+| This Mac | Rust reads the file directly; no server or OSS upload | Filesystem events with metadata checks |
+| Device on the same IPv4 subnet | HTTPS directly to the device with a pinned certificate | Metadata every 2 seconds; content only when changed |
+| Other device, or unavailable direct connection | Existing cloud jobs, OSS cache and presigned downloads | Existing device watches and polling fallback |
 
-## Direct local files
+The preview identifies local or LAN reads. If a LAN connection fails, the current content remains visible while Relay falls back to the cloud. The existing 16 MiB limit applies; downloads preserve all bytes while text previews retain the web application's display limits. Missing or unreadable local files show an error directly.
 
-The app compares the same physical machine identity as the daemon: SHA-256 of `relay-machine-v1:<IOPlatformUUID>:<uid>:physical`. Names and working-directory paths are not used as identity evidence.
+Local identity compares the authenticated device record against the current Mac's `IOPlatformUUID + uid` digest, never its name or directory. Local reads work with existing daemons. LAN transfers require an updated server and **Relay CLI 0.7.3+** on the source device. After updating, run `relayctl daemon restart` when its tasks have finished; no registration changes are needed. Allow macOS local network access and incoming Relay connections in the source device's firewall. IPv6-only and cross-subnet networks use cloud fallback.
 
-Matching local files are read and watched directly. This branch has no API client, creates no server file job, and performs no OSS upload. Errors remain local instead of silently falling back to remote transfer. Explicitly sharing a local file exports a copy to OSS.
+The daemon chooses an available TLS port. Addresses and certificates arrive through authenticated device metadata; the client probes only advertised private addresses on its own subnet. Five-minute grants bind access to an owned device and a specific path. File contents bypass the server. The endpoint rejects browser-origin requests and follows the source OS user's file permissions.
 
-Remote files use server caches, direct OSS downloads and daemon watch leases. Verified bytes are cached locally for up to 30 days, capped at approximately 500 MiB per credential/server scope, with private filesystem permissions. Logging out clears the current scope. Local preview content stays in memory.
+Local and LAN files stay in memory, outside the web application's persistent cache. Closing the last preview window releases its handle. Fullscreen, independent windows, original downloads and change updates remain available. Explicit sharing exports a copy through the existing cloud flow; uploaded attachments retain their original OSS behavior.
 
-Previews support files up to 16 MiB. Plain text display is limited to 256 KiB / 5,000 lines; saved files retain all bytes. HTML inline scripts are allowed inside an isolated iframe; external scripts, network access, forms and eval are restricted. Separate windows keep watching local files; remote documents are snapshots.
+HTML previews retain the existing sandbox: inline scripts allowed, external scripts, network access and `eval` blocked. Sandboxed documents cannot access the native bridge. Voice and notification availability depends on WebKit and browser permissions; this wrapper does not implement separate native speech or push services.
 
-## Build
+## Build and verify
 
-Requires macOS, Rust 1.87+ and Xcode Command Line Tools.
+Requires macOS 13+, Rust 1.87+, Xcode Command Line Tools, Go and Python:
 
 ```bash
 cd desktop
+cargo fmt --check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
-cargo run --locked
-RELAY_VERIFY_READER=1 cargo run --locked -- --demo-preview
+cargo build --locked --bin relay-core
+python3 tests/bridge.py
+python3 tests/lan.py
+python3 macos/package.py --debug --no-dmg
+python3 tests/native.py ../dist/desktop/0.3.2/Relay.app
 ```
 
-Optional renderer tests require Python Playwright and Chromium or installed Chrome:
+Native tests serve the repository's existing web UI locally and verify actual app previews without cloud file jobs. LAN tests exercise the Go TLS service and Rust client, including certificate pinning, grants and updates; a private IPv4 interface is required.
 
 ```bash
-python3 tests/reader_browser.py
-```
-
-Read-only production verification, using the existing CLI credential:
-
-```bash
-cargo run --locked --example verify_live
-```
-
-Create a universal app and DMG:
-
-```bash
+python3 -m pip install playwright
+python3 -m playwright install chromium
+python3 tests/accelerator_browser.py
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 python3 macos/package.py --universal
 ```
 
-Artifacts and checksums are written to `dist/desktop/<version>/`. `--install` copies the app to `~/Applications`. Add `--replace-installed` to replace the same Bundle ID while retaining a backup. Packaging does not deploy a server or restart daemons. Use Developer ID signing and notarization for a notarized distribution.
+Artifacts are written to `dist/desktop/<version>/`: app, DMG and SHA-256 checksum. `--install --replace-installed` upgrades `~/Applications/Relay.app`, keeping `Relay.previous.app`. Packaging does not deploy the server or restart device daemons.
+
+Universal release builds also stage the DMG, checksums and release manifest in `dist/downloads/desktop/`. Copy that directory into `desktop/` under the server's `relay.downloads` directory. `/downloads/mac` redirects to the current release. Version directories are immutable; update `current.json` for subsequent releases. To stage an existing bundle, run `python3 macos/stage_downloads.py ../dist/desktop/0.3.2`.
+
+## Structure
+
+- `native/Sources/`: AppKit windows, WebKit, file dialogs and browser-cookie synchronization.
+- `web/accelerator.js`: file acceleration for the configured origin's top-level conversation and file pages.
+- `src/core.rs`: private Rust subprocess handling identity, file access and watches.
+- `src/direct.rs`: subnet detection, certificate pinning, grants and direct transfers.
+- `internal/relay/direct_files.go`: daemon TLS file endpoint.
+- `server/.../DirectFiles.java`: owner checks and path-bound grants; no schema migration.
+
+The native bridge accepts only file operations, verifies origin, page path and main frame. Quitting the app stops only its own Rust process, leaving the existing Relay daemon running.

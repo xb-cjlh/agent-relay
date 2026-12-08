@@ -2,6 +2,12 @@
 
 服务端：https://relay.chaojibot.com 。所有安装脚本、二进制和 skill 均由此服务端提供；用户无需拉取项目源码。
 
+## Mac 客户端
+
+[下载 Relay for Mac](https://relay.chaojibot.com/downloads/mac)（macOS 13+，Apple Silicon / Intel 通用版）。打开 DMG，将 Relay 拖入「应用程序」，再使用原有邮箱账号登录。自建用户可在登录页填写「服务地址」并点击「连接」，也可从菜单栏「Relay → 服务地址…」（⌘,）或托盘菜单修改。地址保存后立即切换，下次启动继续使用；切换服务需在对应实例登录，不会修改设备后台进程的配置。预览版尚未经过 Apple 公证；首次启动如被拦截，可在「系统设置 → 隐私与安全性」选择「仍要打开」。
+
+客户端沿用网页界面，增加本机文件直接读取及同一局域网的自动检测、加密直传；直连不可用时自动使用云端。首次连接局域网设备时，允许 Relay 访问本地网络。局域网直传需要来源设备的 CLI 0.7.3+，更新后等待任务结束再运行 `relayctl daemon restart`。客户端不代替用于发现会话和执行任务的设备守护进程，首次接入仍按下文安装。
+
 ## 1. 准备
 
 支持 macOS（Apple Silicon / Intel）和 Linux（arm64 / amd64），需要 bash、curl 和 SHA-256 工具（系统通常自带）。不需要 Go、Java、Python 或 sudo。Windows 暂不支持。
@@ -20,9 +26,15 @@ claude --version
 
 Relay 不代装模型 CLI，不复制登录凭据，安装验收不会调用模型。还需在 Relay 网页注册自己的邮箱账号，并在「账号与 SK」创建一个 SK，供 CLI 和 Agent 使用。SK 统一为读写权限，只访问所属账号的数据；可设置 1–365 天有效期，随时撤销，完整密钥只显示一次。设备接入后自动发现当前用户各目录的会话，允许远程续聊和读取当前系统用户可访问的文件，无需配置目录白名单。
 
+## 选择模型
+
+在新建会话时选择模型，也可以在会话输入框旁切换。选择保存在该会话中，刷新页面或换浏览器登录后仍然保留。「默认模型」沿用 Agent 自身设置。
+
+需要目标设备上的 Relay CLI 0.7.5+，升级后等待任务结束再重启守护进程。模型列表来自该设备的 Codex / Claude Code 原生 CLI，并定期更新；不同设备的账号或模型服务配置可能提供不同选项。切换只影响之后的消息，正在回复中追加的消息仍使用当前轮次的模型，下一轮再使用新选择。
+
 ## 注册登录
 
-Relay 使用独立账号体系，与知屿等应用的账号无关。注册需邮箱验证码（10 分钟有效、最多尝试 5 次），密码至少 8 字符且不超过 72 个 UTF-8 字节。浏览器使用 HttpOnly Cookie 登录，无需在网页保存 SK。忘记密码可用邮箱验证码重置；重置后旧登录会话和 SK 失效，设备身份继续保留。
+Relay 使用独立账号体系，与知屿等应用的账号无关。注册需邮箱验证码（10 分钟有效、最多尝试 5 次），密码至少 8 字符且不超过 72 个 UTF-8 字节。浏览器和 Mac 客户端使用 HttpOnly Cookie 登录，每次登录有效期为 30 天，无需在网页保存 SK。忘记密码可用邮箱验证码重置；重置后旧登录会话和 SK 失效，设备身份继续保留。
 
 登录后在「账号与 SK」创建密钥，再用这个 SK 配置 CLI 并注册设备。每台设备首次接入就会自动发现当前系统用户已有的 Codex / Claude Code 会话。
 
@@ -31,7 +43,7 @@ Relay 使用独立账号体系，与知屿等应用的账号无关。注册需�
 CLI 0.6.3 会过滤 Codex 自动注入的 AGENTS.md 指令和环境上下文；0.6.2 起也会过滤 Codex 的上下文压缩摘要和 Claude 的内部续聊摘要。旧设备更新后重启后台进程：
 
 ```bash
-curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --cli-only
+curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --server https://relay.chaojibot.com --cli-only
 "$HOME/.local/bin/relayctl" daemon restart
 ```
 
@@ -48,19 +60,19 @@ curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --cli-only
 仅安装 CLI 和两个工具的 skill：
 
 ```bash
-curl -fsSL https://relay.chaojibot.com/install.sh | bash
+curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --server https://relay.chaojibot.com
 ```
 
 完整接入并设置后台自启：
 
 ```bash
-curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --setup
+curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --server https://relay.chaojibot.com --setup
 ```
 
 上述安装默认让模型只读。如果需要网页中的 Claude 执行 Python、运行命令或修改文件，首次安装使用：
 
 ```bash
-curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --setup --allow-agent-writes
+curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --server https://relay.chaojibot.com --setup --allow-agent-writes
 ```
 
 已有只读后台服务先执行 `relayctl daemon uninstall`，再用该命令安装；身份和会话保留。只更新 CLI 或 `daemon restart` 不会改变原来的读写设置。
@@ -105,7 +117,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ```bash
 # 只安装 CLI
-curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --cli-only
+curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --server https://relay.chaojibot.com --cli-only
 export PATH="$HOME/.local/bin:$PATH"
 
 # 配置连接：隐藏输入，或在命令末尾增加 --token-file /private/file
@@ -138,7 +150,7 @@ CLI 0.5 起支持网页发送图片。选择图片、粘贴截图或拖入输入
 旧设备需升级 CLI 并重启后台进程，即可使用附件按钮的全部文件功能。已安装旧 skill 时更新：
 
 ```bash
-curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --force-skill
+curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --server https://relay.chaojibot.com --force-skill
 relayctl daemon restart
 ```
 
@@ -187,7 +199,7 @@ relayctl daemon status
 CLI 0.6.6 起，列表和会话页优先显示 Codex / Claude 保存的会话标题，原客户端重命名后会自动同步；支持 Claude 自动标题、手动标题和旧版会话索引。标题可搜索、长标题省略显示并可悬停查看，未命名会话保留原有名称。标题独立保存，同名会话不合并，CLI 原会话名称和 ID 保持不变。升级每台来源设备的 CLI 后重启其后台进程即可同步，已有会话无需重新注册：
 
 ```bash
-curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --cli-only
+curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --server https://relay.chaojibot.com --cli-only
 ~/.local/bin/relayctl daemon restart
 ```
 
@@ -219,6 +231,10 @@ relayctl agents create --device DEVICE_ID --kind codex --name project-codex --cw
 成功取回的原文件缓存到服务端配置的私有 OSS 桶中，按账号、设备和路径隔离，最后成功校验后保留 30 天，并自动清理过期文件。换浏览器、换电脑或源设备离线时仍可读取缓存；预览和下载通过 5 分钟有效的预签名地址直接从 OSS 获取，文件内容不经过 Relay 服务端。浏览器 IndexedDB 保留本地副本以加速重复查看（最多 100 个文件 / 128 MiB），退出登录只清除本地副本，不删除云端缓存。未配置 OSS 的自部署环境仍使用服务器本地文件存储。
 
 打开预览时先显示缓存，再自动检测源文件变化。CLI 0.7.2 起，守护进程只监听正在预览的文件：保存和原子替换会触发检查，短时间连续写入合并后再读取；变化后直接上传 OSS，并立即报告完成，网页通过现有状态轮询更新内容。未变化时不重复上传、下载或创建轮询读取任务。多个浏览器可以同时预览同一文件；关闭预览或页面进入后台时停止续租，异常断开的监听最多 45 秒后自动过期，回到页面后自动补查。监听是临时状态，服务端重启后由打开的预览重新订阅，无需保存目录监控配置。
+
+右侧预览和独立文件窗口的文本、Markdown 和 HTML 更新使用开源 [Idiomorph](https://github.com/bigskysoftware/idiomorph) 做 DOM 局部更新，不清空整个预览。保留阅读位置、未变化的文字选择和图表，以及 HTML 中的输入框和展开状态。HTML 修改脚本时会先在后台初始化新页面，恢复页面与内部容器的滚动位置、输入内容和展开状态，再切换显示，避免空白闪烁和回到顶部；脚本内部变量会重新初始化。这个优化针对显示过程；变化文件仍按原有校验和传输流程取回，无需升级守护进程或 Mac 客户端。
+
+支持文件监听的设备通过系统文件事件发现变化，再由现有 SSE 连接推送到网页。网页约每 30 秒续期监听，这只是保活，不会触发文件读取或哈希；关闭预览、切到后台后停止订阅。设备端的兜底检查仅查看修改时间、大小和文件标识，实际变化后才读取内容并计算 SHA-256；保留哈希用于内容去重和传输校验，不以修改时间替代内容校验。不支持监听的设备继续使用自适应轮询。
 
 未升级设备仍支持自动检查：支持条件读取的设备在刚打开或文件变化后每 2.5 秒检查，持续 1 分钟未变化后每 5 秒，3 分钟后每 15 秒，10 分钟后每 30 秒；失败会退避重试，后台页面暂停。更早的不支持条件读取的设备维持每 60 秒检查。内容变化后自动更新预览与下载，离线或检查失败时继续显示缓存。CLI 0.6.4 起按 SHA-256 检查完整内容，未变化时不上传原文件；0.6.5 起通过预签名地址直接上传 OSS，0.7.2 起读取完成后立即回传。主动监听和立即回传需更新设备 CLI 并在当前任务结束后重启后台进程；单独更新服务端即可使用自适应检查。
 
@@ -285,7 +301,9 @@ rm "$HOME/.local/bin/relayctl"
 
 ## 会话分享
 
-会话右上角点击「分享会话」，选择 1 小时、1 天、7 天（默认）或 30 天有效期，生成并复制免登录分享链接。分享是生成时的只读快照，包含当时已同步的全部会话消息和已上传图片、文件附件，后续新增消息不会公开；正在生成的回复只包含当时已有内容。可在同一弹窗中撤销已有链接，需要更新内容时重新生成。
+会话右上角点击「分享会话」，选择「整个会话」或「选择消息」。选择消息时可逐条勾选问答，展开全文确认内容，也可加载更早消息后继续勾选；「全选已加载」只选择当前已加载的消息。只有勾选消息及其图片、文件附件会进入分享，未勾选的消息与附件不会公开。
+
+选择 1 小时、1 天、7 天（默认）或 30 天有效期后，生成并复制免登录分享链接。分享是只读快照，后续新增消息不会公开；正在生成的回复只包含勾选时已有的内容。如果原消息已被修改，会提示重新选择，避免分享内容悄悄变化。可在同一弹窗中撤销已有链接，需要更新内容时重新生成。旧分享链接的内容不受选择功能影响。
 
 接收方可在电脑或手机浏览器直接打开，支持 Markdown、Mermaid 图表、图片查看和附件下载，长会话可加载更早消息；不能发送指令、审批操作或访问其他会话。回复中指向设备本地文件的 Markdown 链接不包含在会话分享中，可打开文件预览后单独分享文件。
 
@@ -312,7 +330,7 @@ iPhone / iPad 需要 iOS 16.4+：先在 Safari 点分享 →「添加到主屏�
 CLI 0.7.0+ 支持让 Agent 主动通知你，更新后重新安装 skill：
 
 ```bash
-curl -fsSL https://relay.chaojibot.com/install.sh | bash
+curl -fsSL https://relay.chaojibot.com/install.sh | bash -s -- --server https://relay.chaojibot.com
 relayctl skill install --target both --force
 relayctl notify --title '报告已生成' --body '可以查看结果了。' --agent AGENT_ID --idempotency-key report-JOB_ID
 relayctl notifications list

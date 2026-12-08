@@ -70,6 +70,7 @@ func TestSharedCodexContinuesOriginalThreadAndRestoresPermissions(t *testing.T) 
 	for _, writable := range []bool{false, true} {
 		t.Run(map[bool]string{false: "readonly", true: "writable"}[writable], func(t *testing.T) {
 			task := sharedTask(t)
+			obj(task.job["payload"])["model"] = "selected-model"
 			requests := make(chan M, 20)
 			fixtureDone := make(chan struct{})
 			codexFixture(t, func(conn *websocket.Conn) {
@@ -87,7 +88,7 @@ func TestSharedCodexContinuesOriginalThreadAndRestoresPermissions(t *testing.T) 
 					case "thread/loaded/list":
 						rpcReply(conn, req, M{"data": []string{"native-session"}})
 					case "thread/resume":
-						rpcReply(conn, req, M{"thread": M{"id": "native-session", "status": M{"type": "idle"}}, "approvalPolicy": "on-request", "sandbox": M{"type": "dangerFullAccess"}})
+						rpcReply(conn, req, M{"thread": M{"id": "native-session", "status": M{"type": "idle"}}, "model": "native-model", "approvalPolicy": "on-request", "sandbox": M{"type": "dangerFullAccess"}})
 					case "thread/settings/update":
 						rpcReply(conn, req, M{})
 						if params["sandboxPolicy"] != nil {
@@ -148,7 +149,10 @@ func TestSharedCodexContinuesOriginalThreadAndRestoresPermissions(t *testing.T) 
 					declinedOwn = true
 				}
 				params := obj(req["params"])
-				if req["method"] == "thread/settings/update" && obj(params["sandboxPolicy"])["type"] == "dangerFullAccess" && params["approvalPolicy"] == "on-request" {
+				if req["method"] == "turn/start" && params["model"] != "selected-model" {
+					t.Fatal("selected model did not reach the turn", params)
+				}
+				if req["method"] == "thread/settings/update" && obj(params["sandboxPolicy"])["type"] == "dangerFullAccess" && params["approvalPolicy"] == "on-request" && params["model"] == "native-model" {
 					restored = true
 				}
 			}
@@ -259,6 +263,7 @@ func TestSharedCodexCancellationBeforeSteeringDoesNotInterruptNativeTurn(t *test
 func TestSharedCodexSteersActiveTurnWithoutWaitingOrChangingPermissions(t *testing.T) {
 	task := sharedTask(t)
 	obj(task.job["payload"])["permission_mode"] = "full"
+	obj(task.job["payload"])["model"] = "next-turn-model"
 	requests := make(chan M, 20)
 	codexFixture(t, func(conn *websocket.Conn) {
 		for {
@@ -281,6 +286,9 @@ func TestSharedCodexSteersActiveTurnWithoutWaitingOrChangingPermissions(t *testi
 				rpcReply(conn, req, M{"data": []M{{"id": "native-turn", "status": "inProgress"}}})
 			case "turn/steer":
 				params := obj(req["params"])
+				if params["model"] != nil {
+					t.Error("changed model while steering active turn")
+				}
 				if params["threadId"] != "native-session" || params["expectedTurnId"] != "native-turn" || params["clientUserMessageId"] != "relay:test-job" || obj(arr(params["input"])[0])["text"] != "continue" {
 					t.Error("wrong steer target or input", params)
 				}

@@ -100,7 +100,11 @@ func (t *Task) runOwnedCodex(cwd string, writable bool) (M, bool, error) {
 	var started []M
 	if sid == "" {
 		// The actual turn receives its requested permissions in continueCodex.
-		reply, startErr := rpc.call(ctx, "thread/start", M{"cwd": cwd, "approvalPolicy": "never", "sandbox": "read-only", "ephemeral": false})
+		params := M{"cwd": cwd, "approvalPolicy": "never", "sandbox": "read-only", "ephemeral": false}
+		if model := str(obj(t.job["payload"])["model"]); model != "" {
+			params["model"] = model
+		}
+		reply, startErr := rpc.call(ctx, "thread/start", params)
 		if startErr != nil {
 			return nil, true, startErr
 		}

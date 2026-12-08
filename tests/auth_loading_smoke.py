@@ -32,6 +32,7 @@ def main():
       page.add_init_script('''
        // Keep the initial-load checks independent of background polling.
        window.setInterval=()=>0;
+       window.indexedDB.open=()=>{throw new Error("cache disabled in loading test");};
        window.loginWasVisible=false;
        const observe=()=>{
         const login=document.getElementById('login');
@@ -42,14 +43,16 @@ def main():
       identity=[];state=[]
       def pending(routes):
        deadline=time.monotonic()+5
-       while not routes:
+       while True:
+        while routes:
+         route=routes.pop(0)
+         if not route.request.failure:return route
         assert time.monotonic()<deadline,'Expected a pending browser request'
         page.wait_for_timeout(10)
-       return routes.pop(0)
       message_requests=[]
       page.on('request',lambda request:message_requests.append(request.url) if '/messages' in request.url else None)
       page.route('**/api/auth/session',lambda route:identity.append(route))
-      page.route('**/api/state?*',lambda route:state.append(route))
+      page.route('**/api/state/sync?*',lambda route:state.append(route))
       context.add_cookies([{'name':'relay_session','value':cookie,'url':base,'httpOnly':True,'sameSite':'Lax'}])
       page.goto(base,wait_until='domcontentloaded')
       expect(page.locator('#session-loading')).to_be_visible()
@@ -68,7 +71,7 @@ def main():
       pending(state).continue_()
       expect(page.locator('#workspace')).to_be_visible()
       expect(page.locator('#thread-empty')).to_be_visible()
-      assert len(message_requests)==1,'Opening the first conversation fetched its messages more than once'
+      assert sum('/messages/sync' in url for url in message_requests)==1,'Opening the first conversation fetched its messages more than once'
       assert not page.evaluate('window.loginWasVisible'),'Login flashed while the session was valid'
 
       # A reload with a valid cookie must remain neutral until both requests finish.
@@ -85,8 +88,6 @@ def main():
       expect(page.locator('#retry-session')).not_to_be_visible()
       pending(identity).continue_()
       page.wait_for_function('()=>signedIn')
-      page.wait_for_timeout(50)
-      assert state
       pending(state).continue_()
       expect(page.locator('#workspace')).to_be_visible()
       assert not page.evaluate('window.loginWasVisible')

@@ -14,6 +14,7 @@ function setAuthMode(mode) {
 }
 async function signedInAs(reply) {
   signedIn=true;currentUser=reply.user;generation++;
+  window.RelayViewCache.activate(currentUser.id);
   $('auth-password').value='';$('auth-code').value='';
   showScreen('session-loading');
   $('session-loading-message').textContent='正在同步设备和会话…';

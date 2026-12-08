@@ -40,6 +40,36 @@ def main():
      if mobile:page.locator('#open-sidebar').click()
      page.locator('#session-list [data-agent]').first.click();page.locator('#share-conversation').click()
      expect(page.locator('#share-dialog')).to_be_visible();page.locator('#share-duration').select_option('3600')
+     # Select across pages without exposing the unselected attachment message.
+     page.locator('#share-scope input[value=selected]').check()
+     expect(page.locator('#share-messages .share-choice')).to_have_count(100)
+     expect(page.locator('#share-create')).to_be_disabled()
+     answer=page.locator('#share-messages .share-choice').filter(has_text='Shared answer')
+     answer.locator('input').check();expect(page.locator('#share-selected-count')).to_have_text('已选 1 条')
+     answer.locator('summary').click();expect(answer.locator('pre')).to_contain_text('Markdown works')
+     page.locator('#share-load-older').click();expect(page.locator('#share-messages .share-choice')).to_have_count(117)
+     expect(answer.locator('input')).to_be_checked()
+     first=page.locator('#share-messages .share-choice').filter(has_text='history 0').first
+     first.locator('input').check();expect(page.locator('#share-selected-count')).to_have_text('已选 2 条')
+     expect(page.locator('#share-create')).to_be_in_viewport()
+     box=page.locator('#share-create').bounding_box()
+     assert box['y']>=0 and box['y']+box['height']<=page.evaluate('innerHeight'),box
+     screenshot=Path('test-results')/('share-selection-mobile.png' if mobile else 'share-selection-desktop.png')
+     screenshot.parent.mkdir(exist_ok=True);page.locator('#share-dialog').screenshot(path=str(screenshot))
+     page.locator('#share-create').click();expect(page.locator('#share-result')).to_be_visible()
+     partial_token=page.locator('#share-link').input_value().split('#')[1]
+     partial=Client(url,partial_token).request('GET','/api/shared/conversation')
+     assert [m['content'] for m in partial['messages']]==['history 0',output+MATH]
+     assert not any(m.get('images') or m.get('files') for m in partial['messages'])
+     expect(page.locator('#share-result-note')).to_contain_text('2 条消息')
+     page.locator('#share-clear-selection').click();expect(page.locator('#share-create')).to_be_disabled()
+     expect(page.locator('#share-result')).to_be_hidden()
+     page.locator('#share-select-loaded').click();expect(page.locator('#share-selected-count')).to_have_text('已选 117 条')
+     page.locator('#share-clear-selection').click()
+     page.locator('#share-list [data-revoke-share]').first.click()
+     page.locator('[data-close=share-dialog]').click();page.locator('#share-conversation').click()
+     expect(page.locator('#share-scope input[value=all]')).to_be_checked()
+     expect(page.locator('#share-picker')).to_be_hidden()
      page.locator('#share-form button').click();expect(page.locator('#share-result')).to_be_visible()
      link=page.locator('#share-link').input_value();assert link.startswith(url+'/share#shr-relay_')
      reader=browser.new_context(**(p.devices['iPhone 13'] if mobile else {}));public=reader.new_page();requests=[]
@@ -89,7 +119,7 @@ def main():
      public.goto(url+'/share');expect(public.locator('#share-status')).to_contain_text('失效')
      assert not errors,errors
      reader.close();owner.close();browser.close()
-   print('PASS: desktop and mobile share creation, anonymous Markdown/Mermaid/images/file downloads, pagination, immutable snapshot, revocation and token isolation')
+   print('PASS: desktop/mobile message selection across pages, scoped attachments, whole-conversation sharing, anonymous Markdown/Mermaid/images/files, pagination, revocation and token isolation')
   finally:server.close();mail.close();oss.close()
 
 

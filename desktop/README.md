@@ -2,85 +2,62 @@
 
 [English](README.en.md)
 
-Rust 编写的 macOS 客户端，连接现有 Relay 服务端。导航、账号、输入、文件访问与后台同步由原生程序控制；消息和文档使用系统 WebKit 渲染，不加载托管版网页，也不启动本机 HTTP 服务。
+使用 macOS WebKit 加载现有 Relay 网页，界面和操作方式与浏览器一致。Rust 核心只为文件预览增加本机读取和局域网直传；会话、审批、附件、分享和账号功能继续使用网页。
 
-![原生客户端，使用演示数据](screenshots/mac.png)
+![现有网页界面与本机文件预览，使用测试数据](screenshots/web-preview.png)
 
-## 安装和登录
+## 安装与登录
 
-打开 `Relay-0.1.0-universal.dmg`，将 Relay 拖到 Applications。支持 Apple Silicon、Intel 和 macOS 11+。预览版使用本地签名，未通过 Apple 公证；首次被系统拦截时可在“系统设置 → 隐私与安全性”中选择“仍要打开”。
+[下载安装包](https://relay.chaojibot.com/downloads/mac)。网页登录页、侧栏以及[安装文档](https://relay.chaojibot.com/docs/)也提供相同入口，无需登录即可下载。
 
-启动后，客户端依次尝试恢复钥匙串中的登录、读取本机 `~/.config/agent-manager/config.json` 的服务端和 SK。也可以在原生登录页面使用邮箱密码或 SK；注册、邮件验证码和重置密码均可直接操作。勾选“记住登录”时凭据只存入 macOS 钥匙串，不写入配置文件。
+打开 `Relay-0.3.2-universal.dmg`，将 Relay 拖到 Applications。支持 Apple Silicon、Intel 和 macOS 13+。预览版使用本地签名，尚未经过 Apple 公证；首次被拦截时，在“系统设置 → 隐私与安全性”选择“仍要打开”。
 
-原有 Go 守护进程继续发现会话和执行任务。**不用重新注册设备，也不用重启守护进程。** 新设备的 CLI 和 skill 安装可从“设备”入口查看，完整步骤见[主项目文档](../README.md)。
+使用原有 Relay 邮箱和密码登录，登录状态保存在系统 WebKit 存储中。旧客户端中保存的有效网页登录会话会尝试迁移；只保存过 SK 的用户需要网页登录，SK 不会被转换成权限更高的网页登录会话。在登录页填写「服务地址」并点击「连接」，或通过菜单栏「Relay → 服务地址…」（⌘,）和托盘菜单设置自建服务地址，保存后立即切换并持久保存。初次启动优先读取已有客户端设置，其次为 CLI 配置，默认 `https://relay.chaojibot.com`。`open -a Relay --args --server https://relay.example.com` 仍可临时指定地址。切换时关闭旧服务的文件窗口、释放本机预览，不迁移账号或登录凭据；各服务分别登录，设备守护进程的服务地址不受影响。
 
-## 功能
+## 文件如何获取
 
-| 功能 | Mac 客户端 |
-| --- | --- |
-| 设备与会话 | 切换设备、搜索、按完整工作目录筛选、收藏、原生标题、手动重命名 |
-| 实时对话 | 持续更新、加载更早消息和更多会话、保留各会话草稿、执行中追加指令、手动停止 |
-| 新建会话 | Codex / Claude Code、最近目录、本机或远程目录浏览、可选名称 |
-| 权限 | 默认完全访问、按需审批、设备默认；支持服务端现有 Codex 和 Claude 审批卡片 |
-| 附件 | 任意文件选择和拖入、粘贴剪贴板图片、图片压缩、附件预览和下载 |
-| 文档 | Markdown、表格、代码复制、公式、Mermaid 平移/缩放/适应/全屏、HTML 内联脚本 |
-| 文件 | 消息内链接取回、右侧预览、全屏、独立窗口、另存原文件、本机 Finder 定位 |
-| 分享 | 会话快照和文件分享、1 小时/1 天/7 天/30 天有效期、查看并撤销已有分享 |
-| 账号 | 注册、登录、密码重置、SK 创建/列表/撤销，所有 SK 均为读写 |
-| 语音 | 按住录音、松手识别，将文字放入原会话草稿，编辑后再发送 |
-| 通知 | 通知中心、已读、历史分页；仅 Agent 主动调用时弹出系统通知 |
+点击消息中的文件链接，自动按以下顺序读取，无需选择传输模式：
 
-附件上限沿用服务端：每条最多 8 个，其中图片最多 4 张，普通文件每个最大 16 MiB、附件合计最大 32 MiB。图片发送前压缩到最长边不超过 2048 像素、约 1 MiB 以内，再使用 OSS 预签名 URL 直传。
+| 来源 | 路径 | 变化检测 |
+| --- | --- | --- |
+| 当前 Mac | Rust 直接读取本机文件，不上传服务器或 OSS | 文件系统事件，辅以元数据检查 |
+| 同一局域网的设备 | 自动识别同一 IPv4 子网，通过固定证书的 HTTPS 直传 | 每 2 秒检查文件元数据，仅变化后传输内容 |
+| 其他设备，或直连不可用 | 原有云端任务、OSS 缓存和预签名下载 | 原有设备监听及回退检查 |
 
-语音使用 macOS 系统语音识别。首次使用需允许麦克风和语音识别权限；系统支持时优先在设备上识别，否则遵循系统识别服务。录音不上传 Relay。开发时直接运行二进制受系统权限策略影响，语音请使用完整 `.app` 测试。
+预览信息栏显示“本机直读”或“局域网直传”。直传断开后保留已显示内容，并自动尝试原有云端读取。大小上限仍为 16 MiB；下载保留完整文件，文本预览沿用网页的长度限制。本机文件不存在或权限不足会直接显示错误。
 
-在“通知”中启用系统通知后，关闭窗口会留在菜单栏继续同步，可从菜单栏重新打开或彻底退出。彻底退出应用或 Mac 休眠期间不实时投递；重新打开不会把历史未读内容批量弹出。托管版的 Web Push 可继续独立使用。不会根据任务完成自动发送通知。
+本机识别使用服务端设备记录与本机 `IOPlatformUUID + uid` 的身份摘要比对，不按名称或目录猜测。本机预览无需升级守护进程。局域网直传需服务端支持，以及来源设备的 **Relay CLI 0.7.3+**；升级后在设备任务结束时运行 `relayctl daemon restart`。现有注册身份不变。首次连接时请允许 macOS 的本地网络访问，并允许来源设备的防火墙接受 Relay 连接。IPv6-only 或跨子网网络目前使用云端回退。
 
-## 本机文件与缓存
+直传端口自动分配，地址和证书通过已登录的服务端设备记录获取。客户端只探测同子网的私有地址，不广播扫描其他主机；传输固定该设备证书。服务端签发 5 分钟、绑定设备和文件路径的访问凭证；文件内容不经过服务端。TLS 服务拒绝浏览器跨域请求，文件访问仍受来源设备系统用户权限限制。
 
-客户端用与 Go 守护进程相同的物理设备身份算法比对：
+本机及局域网文件仅保留在客户端内存中，不进入网页的持久缓存；关闭最后一个预览窗口即释放读取句柄。全屏预览、独立窗口、原文件下载和内容变化更新继续可用。用户主动点击分享时，才通过原有云端导出流程创建可分享的文件副本。原有附件 ID 使用原有 OSS 路径。
 
-```text
-SHA-256("relay-machine-v1:" + IOPlatformUUID + ":" + uid + ":physical")
-```
-
-只有服务端设备身份与本机匹配时，才直接读取本机路径；不根据设备名或工作目录猜测。此分支没有 API 客户端，不创建服务端文件任务、不传 OSS。保存和原子替换由文件系统事件触发刷新，辅以轻量元数据检查；关闭预览即停止监听。读取失败直接显示错误，不自动转为远程传输。
-
-远程文件沿用服务端缓存、OSS 预签名下载与设备文件监听。校验大小和 SHA-256 后，保存到按服务端与登录凭据隔离的本地缓存，保留最多 30 天、每个缓存空间最多约 500 MiB；目录权限为 `0700`、文件为 `0600`，退出登录清理当前登录的缓存。远程文件变化仍会自动取回新版本。
-
-本机正常预览只在内存中保存内容。用户主动创建本机文件分享时，才通过原有文件导出接口将副本上传 OSS。消息中已上传的附件按附件 ID 读取，不按同名路径推测本机文件。
-
-预览最大 16 MiB；普通文本显示前 256 KiB / 5,000 行，另存保留完整原文件。HTML 可执行内联脚本，但隔离于原生桥接和账号状态；外部脚本、网络请求、表单提交与 `eval` 被限制。独立窗口中的本机文件继续监听，远程文件作为打开时的快照。
+网页 HTML 预览仍允许内联脚本，禁止外部脚本、网络请求及 `eval`；其 iframe 无法调用本机桥接。浏览器权限和 WebKit 能力继续决定语音、通知等网页功能的可用性，本客户端不另外实现系统语音或系统推送服务。
 
 ## 构建与验证
 
-需要 macOS、Rust 1.87+ 和 Xcode Command Line Tools：
+需要 macOS 13+、Rust 1.87+、Xcode Command Line Tools、Go，以及 Python。普通测试不会连接真实账号或发送任务：
 
 ```bash
 cd desktop
+cargo fmt --check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
-cargo run --locked
+cargo build --locked --bin relay-core
+python3 tests/bridge.py
+python3 tests/lan.py
+python3 macos/package.py --debug --no-dmg
+python3 tests/native.py ../dist/desktop/0.3.2/Relay.app
 ```
 
-使用演示数据验证原生界面与 WebKit 文档，不连接服务端：
+`tests/native.py` 启动本地 HTTP 测试站点，加载仓库中的现有网页，在实际签名应用内验证本机文件预览，并断言没有云端文件任务。`tests/lan.py` 验证真实 Go TLS 服务与 Rust 客户端之间的证书固定、授权和文件更新，需本机存在私有 IPv4 网卡。
 
-```bash
-RELAY_VERIFY_READER=1 cargo run --locked -- --demo-preview
-```
-
-文档交互测试（需 Python Playwright 和 Chromium 或本机 Chrome）：
+浏览器桥接交互测试：
 
 ```bash
 python3 -m pip install playwright
 python3 -m playwright install chromium
-python3 tests/reader_browser.py
-```
-
-线上只读检查，使用现有 CLI 配置，不提交消息、通知或文件任务：
-
-```bash
-cargo run --locked --example verify_live
+python3 tests/accelerator_browser.py
 ```
 
 构建通用安装包：
@@ -90,4 +67,17 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 python3 macos/package.py --universal
 ```
 
-产物位于 `dist/desktop/<version>/`，包含 `.app`、DMG 和 SHA-256 校验和。`--install` 安装到 `~/Applications`；加 `--replace-installed` 可升级同一 Bundle ID 的现有客户端，并保留 `Relay.previous.app`。打包不会修改服务端或重启设备守护进程。正式分发可另外使用 Developer ID 签名和 Apple 公证。
+产物位于 `dist/desktop/<version>/`，包含 `.app`、DMG 和 SHA-256 校验和。`--install --replace-installed` 升级 `~/Applications/Relay.app`，保留 `Relay.previous.app`。打包与安装不会修改服务端或重启设备守护进程。
+
+通用发布构建同时将 DMG、校验清单和当前版本清单准备到 `dist/downloads/desktop/`。自建服务端将该目录复制到 `relay.downloads` 配置目录下的 `desktop/`，`/downloads/mac` 会转向当前版本；版本目录不可覆盖，后续版本只更新 `current.json`。已有安装包可运行 `python3 macos/stage_downloads.py ../dist/desktop/0.3.2` 准备下载目录。
+
+## 结构
+
+- `native/Sources/`：AppKit 窗口、WebKit、文件选择/保存面板和 Cookie 同步。
+- `web/accelerator.js`：在已配置源的顶层会话页和文件页接入文件加速，不修改普通浏览器界面。
+- `src/core.rs`：应用私有 Rust 子进程，处理身份校验、文件读取和监听。
+- `src/direct.rs`：同子网检测、证书固定、短期授权和直传。
+- `internal/relay/direct_files.go`：Go 守护进程的 TLS 文件端点。
+- `server/.../DirectFiles.java`：校验设备归属并签发路径凭证，无数据库迁移。
+
+原生桥只允许文件相关操作，校验配置的源、页面路径及顶层 frame。退出客户端只结束自身 Rust 子进程，不影响现有 Relay 守护进程。

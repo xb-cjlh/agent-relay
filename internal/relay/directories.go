@@ -8,7 +8,10 @@ import (
 )
 
 func (t *Task) listDirectory() (M, error) {
-	payload := obj(t.job["payload"])
+	return t.listDirectoryPayload(obj(t.job["payload"]))
+}
+
+func (t *Task) listDirectoryPayload(payload M) (M, error) {
 	path, err := accessiblePath(str(payload["path"]), "")
 	if err != nil {
 		return nil, err
@@ -21,8 +24,12 @@ func (t *Task) listDirectory() (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := []string{}
+	includeFiles := yes(payload["include_files"])
+	names, items := []string{}, []M{}
 	result := M{"path": path, "parent": filepath.Dir(path), "entries": names, "next_cursor": ""}
+	if includeFiles {
+		result["entries"] = items
+	}
 	for _, entry := range entries {
 		if t.ctx.Err() != nil {
 			return M{"status": "cancelled"}, nil
@@ -37,18 +44,42 @@ func (t *Task) listDirectory() (M, error) {
 				directory = info.IsDir()
 			}
 		}
-		if !directory {
+		if !includeFiles && !directory {
 			continue
 		}
-		candidate := append(names, name)
-		result["entries"] = candidate
+		if includeFiles {
+			info, err := entry.Info()
+			if entry.Type()&os.ModeSymlink != 0 {
+				info, err = os.Stat(filepath.Join(path, name))
+			}
+			item := M{"name": name, "kind": "other"}
+			if err == nil {
+				kind := "other"
+				if info.IsDir() {
+					kind = "directory"
+				} else if info.Mode().IsRegular() {
+					kind = "file"
+				}
+				item = M{"name": name, "kind": kind, "size": info.Size(), "modified_at": info.ModTime().Unix()}
+			}
+			result["entries"] = append(items, item)
+		} else {
+			result["entries"] = append(names, name)
+		}
 		data, _ := json.Marshal(result)
 		if len(names) >= 200 || len(data) > 48000 {
-			result["entries"] = names
+			if includeFiles {
+				result["entries"] = items
+			} else {
+				result["entries"] = names
+			}
 			result["next_cursor"] = names[len(names)-1]
 			break
 		}
-		names = candidate
+		names = append(names, name)
+		if includeFiles {
+			items = result["entries"].([]M)
+		}
 	}
 	return M{"status": "succeeded", "directory": result}, nil
 }

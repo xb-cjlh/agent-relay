@@ -72,7 +72,11 @@ def main():
       assert frame.locator('body').get_attribute('data-external') is None
       expect(frame.locator('#tail')).to_have_text('完整 HTML 尾部')
       for name in ('parent','cookie','storage','fetch'):expect(frame.locator('body')).to_have_attribute('data-'+name+'-blocked','yes')
-      frame.locator('#counter').click();expect(frame.locator('#counter')).to_have_text('1')
+      frame.locator('#counter').click()
+      try:expect(frame.locator('#counter')).to_have_text('1')
+      except AssertionError:
+       print('Counter state:',frame.locator('body').evaluate('()=>({count:typeof count==="undefined"?null:count,text:document.querySelector("#counter").textContent,ready:document.readyState,focus:document.hasFocus()})'),'Page errors:',errors,flush=True)
+       raise
       assert tab.locator('body').get_attribute('data-injected') is None
       assert tab.evaluate('localStorage.getItem("html-injected")') is None
       assert not any(c['name']=='html-injected' for c in owner.cookies())

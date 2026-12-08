@@ -4,9 +4,11 @@
 
 Relay brings Codex and Claude Code sessions from all your computers into one workspace. Follow live replies, continue conversations remotely, retrieve files, and let agents on different devices send instructions to each other and collaborate on tasks.
 
-Click a Markdown file link in a reply to retrieve it from the source device, preview Markdown, code, text, or images in a side panel, and download the original file. Mobile devices use a full-screen preview.
+Click the folder icon in a conversation to access its working directory, files mentioned in messages, and uploaded attachments. Browse folders, open file previews, and download originals; phones use a full-screen preview. Directory file listings require CLI 0.7.4+ and a daemon restart on the source device.
 
 Relay is an early, self-hostable version. Hosting your own server gives you control over accounts, conversations, and storage. The `relay.chaojibot.com` address in the examples is an existing hosted instance; replace it with your own domain when self-hosting. See the [self-hosting guide (Chinese)](deploy/README.md) and [contribution guide (Chinese)](CONTRIBUTING.md).
+
+Choose a model beside the composer or when creating a session. The selection is saved per session; model lists come from the native Codex / Claude Code CLI on the target device (Relay CLI 0.7.5+). Messages added during a running turn keep its model; switching takes effect on the next turn.
 
 ## Use the hosted service
 
@@ -16,6 +18,8 @@ You can use the **[Relay hosted service](https://relay.chaojibot.com)** directly
 2. Follow [Install on a device](#install-on-a-device) below to install the CLI, skill, and daemon on each device. Enter your own SK during setup.
 3. Return to the web interface to browse sessions across your devices, send instructions, and retrieve files. You can also use `relayctl` or the skill.
 
+The Mac login page lets you set and save a self-hosted server address. Hosted installation guides, agent instructions, installer defaults and skills use that instance’s public origin, configurable with `RELAY_PUBLIC_ORIGIN`.
+
 The installation commands below connect to the hosted service by default. Codex / Claude Code still run on your devices, so install and authenticate the corresponding CLIs first. When self-hosting, replace the server address with your own domain.
 
 Enable Web Push in the sidebar’s Notifications panel (`通知`) for reminders explicitly sent by an agent. Task completion and approval requests do not send notifications automatically. On iPhone, add Relay to your Home Screen through Safari first (iOS 16.4+); no paid Apple developer account is needed. CLI 0.7.0+ supports `relayctl notify --title 'Done' --body 'Results are ready'`.
@@ -24,7 +28,9 @@ Hold the microphone button to dictate, release to stop, then edit and send the t
 
 ## Native Mac client
 
-[Relay for Mac](desktop/README.en.md) is a native Rust application with live conversations, approvals, attachments, sharing, voice input, notifications, and document previews. Files from the current Mac are read and watched locally, bypassing the server and OSS; remote files keep the existing direct OSS transfer. It reuses registered devices and their daemons.
+[Download Relay for Mac](https://relay.chaojibot.com/downloads/mac) (macOS 13+, universal Apple Silicon / Intel build).
+
+[Relay for Mac](desktop/README.en.md) loads the existing web interface in system WebKit. Rust accelerates file access with local reads and automatic encrypted transfers from devices on the same LAN, falling back to OSS when unavailable. LAN source devices require Relay CLI 0.7.3+.
 
 ## Install on a device
 
@@ -198,7 +204,7 @@ When creating a conversation, browse folders on the target device, choose a rece
 
 New Codex conversations use the native app-server. Claude uses `claude -p --output-format stream-json`, with bidirectional input for approvals and title generation. Both preserve native transcripts and session IDs. Since CLI 0.6.8, unnamed conversations created in Relay receive AI titles: Claude uses its native title-generation API; Codex generates a title in an ephemeral read-only thread and persists it with its native naming API. This adds one model request, keeps title-generation messages out of the conversation, and preserves existing titles. Idle managed conversations have no persistent model subprocess; one starts when a task arrives. Each device supports up to 4 concurrent model tasks.
 
-Task output synchronizes approximately every 2 seconds, and the web interface checks for new messages every second. Claude provides incremental text; Codex updates follow its CLI message events. Up to 64,000 output characters are retained. Starting with CLI 0.6.1, web messages and `relayctl send` have no default execution deadline: they run until completion or manual cancellation. Set `--timeout 600` for an explicit 600-second limit (1–1800 seconds); `0` means unlimited. `send --wait` waits without a default deadline, while `jobs wait --timeout` only limits the local wait and does not stop the remote job. Upgrade and restart older daemons before they can accept unlimited tasks. Internal stderr diagnostics are stored separately from assistant replies and can be expanded under execution logs; actual execution failures remain visible. Tasks for offline devices remain queued. If a running device loses contact for over 60 seconds, its task fails and **is not automatically retried**. After roughly 30 seconds of disconnection, the daemon attempts to stop its running subprocesses. Verify a task's outcome before resubmitting it: external actions cannot be guaranteed to execute exactly once.
+Task output synchronizes approximately every 2 seconds. The web interface receives incremental messages over SSE, with the server checking for conversation changes every second. Claude provides incremental text; Codex updates follow its CLI message events. Up to 64,000 output characters are retained. Starting with CLI 0.6.1, web messages and `relayctl send` have no default execution deadline: they run until completion or manual cancellation. Set `--timeout 600` for an explicit 600-second limit (1–1800 seconds); `0` means unlimited. `send --wait` waits without a default deadline, while `jobs wait --timeout` only limits the local wait and does not stop the remote job. Upgrade and restart older daemons before they can accept unlimited tasks. Internal stderr diagnostics are stored separately from assistant replies and can be expanded under execution logs; actual execution failures remain visible. Tasks for offline devices remain queued. If a running device loses contact for over 60 seconds, its task fails and **is not automatically retried**. After roughly 30 seconds of disconnection, the daemon attempts to stop its running subprocesses. Verify a task's outcome before resubmitting it: external actions cannot be guaranteed to execute exactly once.
 
 ### Agent execution permissions
 
@@ -291,7 +297,11 @@ flowchart LR
 | `GET /api/state` | Devices, sessions, the most recent 100 jobs, and files | Login cookie / account SK |
 | `POST /api/register` | Register a device and return its device token | Login cookie / account SK |
 | `POST /api/agents` | Create a managed session | Login cookie / account SK |
-| `GET /api/agents/:id/messages` | Conversation history, current replies, and follow-up messages | Login cookie / account SK |
+| `GET /api/agents/:id/messages` | Paginated conversation history (`before`) | Login cookie / account SK |
+| `POST /api/state/sync` | Reconcile cached state using server-issued hashes | Login cookie / account SK |
+| `POST /api/agents/:id/messages/sync` | Reconcile cached messages using server-issued hashes | Login cookie / account SK |
+| `GET /api/state/stream` | SSE page-state snapshot and field deltas, with the web view filters | Login cookie / account SK |
+| `GET /api/agents/:id/messages/stream` | SSE conversation snapshot and message deltas | Login cookie / account SK |
 | `POST /api/jobs` | Send instructions or request a file | Login cookie / account SK |
 | `GET /api/jobs/:id` | Retrieve a job | Login cookie / account SK |
 | `POST /api/jobs/:id/cancel` | Cancel a job | Login cookie / account SK |
@@ -302,6 +312,8 @@ flowchart LR
 | `GET /api/files/:id` | Download a file | Login cookie / account SK |
 | `POST /api/device/poll` | Heartbeats, progress, task pickup, and cancellation delivery | Corresponding device token |
 | `POST /api/device/jobs/:id/complete` | Report results and files | Corresponding device token |
+
+The web conversation receives messages over SSE: an initial page of the latest 100 messages, followed by new messages, changed fields, appended text, and removals. Connections resume using `Last-Event-ID` (or `cursor` when reopening); clients without a cache receive a fresh recent page after an expired cursor or server restart. Idle connections send a heartbeat every 15 seconds. Background tabs pause the stream and resume on return; older history still uses `before`. Page state also streams through `/api/state/stream`: devices, sessions, jobs, files, and directories update by stable ID, with separate list-order changes. Server-clock and device-heartbeat timestamps do not trigger repeated payloads. Login, explicit actions, and filters use `/api/state/sync` to reconcile cached state; ongoing updates no longer download the full state every second. Device polling retains its existing protocol. Conversation views, pagination, scroll position, and stream cursors are cached per account in memory and IndexedDB (up to 40 entries / 32 MiB, seven-day expiry). Switching sessions displays cached messages immediately and resumes from the last cursor. If replay has expired or the server restarted, server-issued SHA-256 versions reconcile additions, edits, and deletions without resending unchanged bodies. State subscriptions also reuse entity versions across views, and selecting a session within the current page does not rebuild the state stream. Cache data is checksum-verified, cleared on logout, and only restored after authentication; unavailable browser storage falls back to normal synchronization. Reverse proxies must disable SSE buffering and allow a read timeout of at least 30 seconds.
 
 Key source locations:
 
@@ -380,7 +392,7 @@ Since CLI 0.5.3, original images are stored persistently in the target device's 
 Relay is released under the [MIT License](LICENSE). Third-party dependencies and bundled browser libraries retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
 
-Use **Share conversation** in the conversation header to create an anonymous, read-only link valid for 1 hour, 1 day, 7 days, or 30 days. Links can be revoked. Each share captures the messages and uploaded attachments at creation time; later messages remain private. Readers can view Markdown, Mermaid diagrams and images, and download included files. The complete token is shown only when created; the database stores its hash. Device-local Markdown file links are excluded. Previously signed OSS URLs may remain usable for up to 5 minutes after revocation, capped by the share expiry. No device CLI update is required.
+Use **Share conversation** in the conversation header to share the whole conversation or select individual messages, with earlier messages available through **Load earlier messages**. The anonymous, read-only link is valid for 1 hour, 1 day, 7 days, or 30 days and can be revoked. Only selected messages and their uploaded attachments enter the snapshot; later messages remain private. Readers can view Markdown, Mermaid diagrams and images, and download included files. The complete token is shown only when created; the database stores its hash. Device-local Markdown file links are excluded. Previously signed OSS URLs may remain usable for up to 5 minutes after revocation, capped by the share expiry. No device CLI update is required.
 
 Files can also be shared independently from the file preview toolbar, retrieved file list, sent attachment cards, or image viewer. Each expiring, revocable link grants anonymous preview and original-file download for one immutable file version, without exposing its conversation or other files. Markdown, Mermaid, text and common images support preview; any file format can be downloaded. Files are read directly from OSS and remain accessible while the source device is offline. Draft attachments must be sent before sharing.
 

@@ -18,7 +18,28 @@ final class ApiController {
     private final AttachmentStore files;
     private final ShareStore shares;
     private final NotificationStore notifications;
-    ApiController(Store store, PublicContent content,AuthService auth,ImageStore images,AttachmentStore files,ShareStore shares,NotificationStore notifications) { this.store=store; this.content=content;this.auth=auth;this.images=images;this.files=files;this.shares=shares;this.notifications=notifications; }
+    private final ConversationStreams streams;
+    ApiController(Store store, PublicContent content,AuthService auth,ImageStore images,AttachmentStore files,ShareStore shares,NotificationStore notifications,ConversationStreams streams) { this.store=store; this.content=content;this.auth=auth;this.images=images;this.files=files;this.shares=shares;this.notifications=notifications;this.streams=streams; }
+
+    @GetMapping("/api/agents/{agent}/messages/stream")
+    ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.SseEmitter> conversationStream(HttpServletRequest request,@PathVariable String agent) throws Exception {
+        return streams.open(request,agent);
+    }
+
+    @GetMapping("/api/state/stream")
+    ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.SseEmitter> stateStream(HttpServletRequest request) throws Exception {
+        return streams.state(request);
+    }
+
+    @PostMapping("/api/agents/{agent}/messages/sync")
+    Object syncConversation(HttpServletRequest request,@PathVariable String agent,@RequestBody com.fasterxml.jackson.databind.JsonNode body) throws Exception {
+        return streams.sync(request,agent,body.path("versions"));
+    }
+
+    @PostMapping("/api/state/sync")
+    Object syncState(HttpServletRequest request,@RequestBody com.fasterxml.jackson.databind.JsonNode body) throws Exception {
+        return streams.sync(request,null,body.path("versions"));
+    }
 
     @RequestMapping("/**")
     ResponseEntity<?> handle(HttpServletRequest request) throws Exception {
@@ -26,7 +47,7 @@ final class ApiController {
         if (method.equals("GET") && path.equals("/healthz")) { boolean ok=store.healthy(); return ResponseEntity.status(ok ? 200 : 503).body(map("ok",ok)); }
         if (!path.startsWith("/api/")) {
             if (!method.equals("GET") && !method.equals("HEAD")) throw new ApiException(405,"不支持此方法");
-            return content.get(path,method.equals("HEAD"));
+            return content.get(path,method.equals("HEAD"),request);
         }
         synchronized (store) {
           if(path.startsWith("/api/shared/")) {
@@ -89,9 +110,11 @@ final class ApiController {
             auth.browser(auth.authenticate(request),request);result=notifications.unregister(body);
         }
         else if (method.equals("POST") && path.equals("/api/devices/merge")) result=store.mergeDevices(body);
+        else if (method.equals("POST") && path.matches("/api/devices/dev_[a-zA-Z0-9]+/direct-file")) result=DirectFiles.grant(store,path.split("/")[3],body);
         else if (method.equals("POST") && path.equals("/api/agents")) result=store.createAgent(body);
         else if (method.equals("POST") && path.matches("/api/agents/[^/]+/settings")) result=store.updateAgentSettings(path.split("/")[3],body);
-        else if (method.equals("GET") && path.matches("/api/agents/[^/]+/messages")) result=store.conversation(path.split("/")[3],cursor);
+        else if (method.equals("GET") && path.matches("/api/agents/[^/]+/messages")) result=CacheSync.page(store.json.valueToTree(store.conversation(path.split("/")[3],cursor)));
+        else if (method.equals("GET") && path.matches("/api/agents/[^/]+/share-preview")) result=shares.preview(path.split("/")[3],cursor);
         else if (method.equals("POST") && path.matches("/api/agents/[^/]+/shares")) result=shares.create(path.split("/")[3],body);
         else if (method.equals("GET") && path.matches("/api/agents/[^/]+/shares")) result=shares.listShares(path.split("/")[3]);
         else if (method.equals("POST") && path.equals("/api/file-shares")) result=shares.createFile(body);
@@ -155,10 +178,10 @@ final class ApiController {
         }
     }
     @ExceptionHandler(ApiException.class)
-    ResponseEntity<?> apiError(ApiException e) { return ResponseEntity.status(e.status).body(map("error",e.getMessage())); }
+    ResponseEntity<?> apiError(ApiException e) { return ResponseEntity.status(e.status).contentType(MediaType.APPLICATION_JSON).body(map("error",e.getMessage())); }
     @ExceptionHandler(Exception.class)
     ResponseEntity<?> internalError(Exception e) {
         org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed: {}",e.getClass().getSimpleName());
-        return ResponseEntity.internalServerError().body(map("error","服务端内部错误"));
+        return ResponseEntity.internalServerError().contentType(MediaType.APPLICATION_JSON).body(map("error","服务端内部错误"));
     }
 }

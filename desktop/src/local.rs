@@ -351,10 +351,7 @@ pub fn read_preferences() -> Preferences {
         .ok()
         .and_then(|p| fs::read(p.join("preferences.json")).ok())
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(Preferences {
-            server: "https://relay.chaojibot.com".into(),
-            selected: String::new(),
-        })
+        .unwrap_or_default()
 }
 pub fn save_preferences(p: &Preferences) -> Result<()> {
     let dir = settings_dir()?;

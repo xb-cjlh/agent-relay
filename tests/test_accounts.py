@@ -41,6 +41,7 @@ class AccountsCase(unittest.TestCase):
         cookies=list(self.browser.jar)
         self.assertEqual('relay_session',cookies[0].name);self.assertIn('HttpOnly',cookies[0]._rest)
         self.assertEqual('Lax',cookies[0]._rest['SameSite'])
+        self.assertAlmostEqual(30*86400,cookies[0].expires-time.time(),delta=5)
         session=self.browser.request('GET','/api/auth/session');self.assertEqual(email,session['user']['email'])
         self.assertFalse(self.browser.request('GET','/api/state')['devices'])
         key=self.key();self.assertTrue(key['secret'].startswith('sk-relay_'));self.assertNotIn('permission',key)
@@ -58,11 +59,23 @@ class AccountsCase(unittest.TestCase):
         key=self.key();cli=Client(self.url,key['secret'])
         self.server.database.execute('UPDATE agent_keys SET expires_at=0 WHERE id=?',(key['id'],))
         self.denied(401,cli,'GET','/api/state')
-        self.browser.request('POST','/api/auth/logout',{})
+        _,logout_headers=self.browser.request('POST','/api/auth/logout',{},raw=True)
+        self.assertIn('Max-Age=0',logout_headers['Set-Cookie'])
         self.denied(401,self.browser,'GET','/api/state')
         self.denied(401,self.browser,'POST','/api/auth/login',{'email':email,'password':'incorrect'})
-        self.browser.request('POST','/api/auth/login',{'email':email.upper(),'password':'Relay-password-2026'})
+        _,login_headers=self.browser.request('POST','/api/auth/login',{'email':email.upper(),'password':'Relay-password-2026'},raw=True)
+        self.assertIn('Max-Age=2592000',login_headers['Set-Cookie'])
         self.assertTrue(self.browser.request('GET','/api/auth/session')['authenticated'])
+        session_cookie=next(cookie for cookie in self.browser.jar if cookie.name=='relay_session')
+        session_hash=hashlib.sha256(session_cookie.value.encode()).hexdigest()
+        expires=float(self.server.database.execute('SELECT expires_at FROM auth_sessions WHERE token_hash=?',(session_hash,)).splitlines()[1])
+        self.assertAlmostEqual(30*86400,expires-time.time(),delta=5)
+        # Simulate elapsed time without waiting: a session survives a week but ends at 30 days.
+        self.server.database.execute('UPDATE auth_sessions SET expires_at=? WHERE token_hash=?',(expires-8*86400,session_hash))
+        self.assertTrue(self.browser.request('GET','/api/auth/session')['authenticated'])
+        self.server.database.execute('UPDATE auth_sessions SET expires_at=? WHERE token_hash=?',(expires-31*86400,session_hash))
+        self.assertFalse(self.browser.request('GET','/api/auth/session')['authenticated'])
+        self.denied(401,self.browser,'GET','/api/state')
 
     def test_two_users_isolate_devices_sessions_jobs_files_images_and_keys(self):
         self.browser.register(self.mail,'alice@example.com');a=self.browser

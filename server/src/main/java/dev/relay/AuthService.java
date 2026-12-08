@@ -16,6 +16,7 @@ import static dev.relay.Values.*;
 @Component
 final class AuthService {
     static final String COOKIE="relay_session";
+    static final long SESSION_TTL_SECONDS=30L*24*60*60;
     final Store store;
     final Environment env;
     final BCryptPasswordEncoder encoder=new BCryptPasswordEncoder(10);
@@ -130,13 +131,13 @@ final class AuthService {
             } else throw new ApiException(404,"接口不存在");
             tx.commit();
             ResponseEntity.BodyBuilder response=ResponseEntity.ok();
-            if(session!=null)response.header(HttpHeaders.SET_COOKIE,ResponseCookie.from(COOKIE,session).httpOnly(true).secure(request.isSecure()||env.getProperty("relay.auth.secure-cookie",Boolean.class,false)).sameSite("Lax").path("/").maxAge(session.isEmpty()?0:604800).build().toString());
+            if(session!=null)response.header(HttpHeaders.SET_COOKIE,ResponseCookie.from(COOKIE,session).httpOnly(true).secure(request.isSecure()||env.getProperty("relay.auth.secure-cookie",Boolean.class,false)).sameSite("Lax").path("/").maxAge(session.isEmpty()?0:SESSION_TTL_SECONDS).build().toString());
             return response.body(result);
         }
     }
     String issue(String user) {
         String raw=token();store.update("DELETE FROM auth_sessions WHERE expires_at<=?",now());
-        store.update("INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",hash(raw),user,now()+604800);return raw;
+        store.update("INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",hash(raw),user,now()+SESSION_TTL_SECONDS);return raw;
     }
     String verify(String email,String purpose,Object value) {
         String code=text(value);
