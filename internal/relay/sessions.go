@@ -179,11 +179,7 @@ func (m *Mirror) metadata(path, kind string) M {
 				return nil
 			}
 		}
-		stat, e := f.Stat()
-		if e != nil {
-			return nil
-		}
-		result := M{"session_id": sid, "kind": kind, "cwd": dir, "name": head(filepath.Base(dir), 40) + " · " + head(sid, 8), "busy": true, "updated_at": float64(stat.ModTime().UnixNano()) / 1e9}
+		result := M{"session_id": sid, "kind": kind, "cwd": dir, "name": head(filepath.Base(dir), 40) + " · " + head(sid, 8), "busy": false, "updated_at": float64(0)}
 		m.controls(result)
 		return result
 	}
@@ -380,7 +376,6 @@ func (m *Mirror) readChanges(path string, t *trackedFile, stat os.FileInfo) {
 		t.mtime = stat.ModTime().UnixNano()
 	}
 	t.size = stat.Size()
-	meta["updated_at"] = float64(stat.ModTime().UnixNano()) / 1e9
 	if t.released == stat.ModTime().UnixNano() {
 		meta["busy"] = false
 	}
@@ -388,10 +383,54 @@ func (m *Mirror) readChanges(path string, t *trackedFile, stat os.FileInfo) {
 		batch[k] = v
 	}
 	batch["messages"] = messages
-	if offset < stat.Size() {
-		batch["busy"] = true
+}
+
+// Transcript mtime also changes for title/configuration/snapshot writes. Only
+// conversation events count as activity, including an explicit interruption.
+func sessionActivity(meta, event M, fallback float64) {
+	stamp := timestamp(event["timestamp"], fallback)
+	if stamp > num(meta["updated_at"]) {
+		meta["updated_at"] = stamp
 	}
 }
+
+func claudeInterrupted(text string) bool {
+	switch strings.TrimSpace(text) {
+	case "[Request interrupted by user]", "[Request interrupted by user for tool use]":
+		return true
+	}
+	return false
+}
+
+// Match complete native control records only. Quoted examples and prompts
+// containing extra text must remain visible.
+func claudeLocalCommand(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	for text != "" {
+		matched := false
+		for _, tag := range []string{"local-command-caveat", "local-command-stdout", "local-command-stderr", "command-name", "command-message", "command-args"} {
+			if !strings.HasPrefix(text, "<"+tag+">") {
+				continue
+			}
+			closing := "</" + tag + ">"
+			end := strings.Index(text, closing)
+			if end < 0 {
+				return false
+			}
+			text = strings.TrimSpace(text[end+len(closing):])
+			matched = true
+			break
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
 func parseMessage(event, meta M, fallback float64) M {
 	role, text := "", ""
 	// Compaction output can look exactly like a final assistant answer. Keep
@@ -412,8 +451,10 @@ func parseMessage(event, meta M, fallback float64) M {
 			switch p["type"] {
 			case "task_started":
 				meta["busy"] = true
+				sessionActivity(meta, event, fallback)
 			case "task_complete", "task_cancelled", "turn_aborted":
 				meta["busy"] = false
+				sessionActivity(meta, event, fallback)
 			}
 		}
 		if event["type"] == "response_item" && p["type"] == "message" {
@@ -431,13 +472,21 @@ func parseMessage(event, meta M, fallback float64) M {
 			}
 		}
 	} else {
-		if yes(event["isSidechain"]) || yes(event["isMeta"]) {
+		if yes(event["isSidechain"]) {
 			return nil
 		}
 		message := obj(event["message"])
 		if event["type"] == "user" || event["type"] == "assistant" {
 			role = str(event["type"])
 			text = messageText(message["content"])
+			if role == "user" && (str(event["interruptedMessageId"]) != "" || claudeInterrupted(text)) {
+				meta["busy"] = false
+				sessionActivity(meta, event, fallback)
+				return M{"role": role, "content": "", "internal": true, "created_at": timestamp(event["timestamp"], fallback)}
+			}
+			if yes(event["isMeta"]) || (role == "user" && claudeLocalCommand(text)) {
+				return M{"role": role, "content": "", "internal": true, "created_at": timestamp(event["timestamp"], fallback)}
+			}
 			if role == "user" && text != "" {
 				meta["busy"] = true
 			}
@@ -450,11 +499,13 @@ func parseMessage(event, meta M, fallback float64) M {
 		}
 		if event["type"] == "system" && event["subtype"] == "turn_duration" {
 			meta["busy"] = false
+			sessionActivity(meta, event, fallback)
 		}
 	}
 	if (role != "user" && role != "assistant") || strings.TrimSpace(text) == "" {
 		return nil
 	}
+	sessionActivity(meta, event, fallback)
 	return M{"role": role, "content": tail(text, MaxOutput), "internal": false, "created_at": timestamp(event["timestamp"], fallback)}
 }
 func (m *Mirror) acknowledge() { m.pending = map[string]M{} }

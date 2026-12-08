@@ -77,6 +77,26 @@ final class Values {
         return s;
     }
 
+    // Older Claude daemons labelled local commands as ordinary user messages.
+    // Match complete runtime records so examples embedded in real prompts survive.
+    static boolean claudeControlText(String value) {
+        String text=value.strip();
+        if (text.equals("[Request interrupted by user]") || text.equals("[Request interrupted by user for tool use]")) return true;
+        if (text.isEmpty()) return false;
+        while (!text.isEmpty()) {
+            boolean matched=false;
+            for (String tag : List.of("local-command-caveat","local-command-stdout","local-command-stderr","command-name","command-message","command-args")) {
+                if (!text.startsWith("<"+tag+">")) continue;
+                String closing="</"+tag+">";
+                int end=text.indexOf(closing);
+                if(end<0)return false;
+                text=text.substring(end+closing.length()).strip();matched=true;break;
+            }
+            if(!matched)return false;
+        }
+        return true;
+    }
+
     // Fallback for old devices that did not transmit an explicit classification.
     static boolean codexContextText(String value) {
         String text = value.strip();

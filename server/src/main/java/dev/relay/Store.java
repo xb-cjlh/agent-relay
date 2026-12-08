@@ -534,6 +534,9 @@ final class Store {
                 if (!m.containsKey("internal") && kind.equals("codex") && role.equals("user") && codexContextText(content)) {
                     internal = true; content = "";
                 }
+                if (kind.equals("claude") && role.equals("user") && claudeControlText(content)) {
+                    internal = true; content = "";
+                }
                 String messageId=hash(messageNamespace+":"+id);
                 if (namespaces.size()>1) {
                     List<Object> args=new ArrayList<>(); args.add(agentId);

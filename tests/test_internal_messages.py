@@ -10,6 +10,26 @@ class InternalMessagesCase(unittest.TestCase):
     tearDown = fixtures.ServerCase.tearDown
     register = fixtures.ServerCase.register
 
+    def test_older_claude_daemon_cannot_publish_local_commands_as_chat(self):
+        identity, device = self.register()
+        command = '<command-name>/model</command-name>\n<command-message>model</command-message><command-args></command-args>'
+        controls = [command, '<local-command-stdout>Set model to Opus\x1b[2m</local-command-stdout>',
+                    '<local-command-caveat>local commands</local-command-caveat>', '[Request interrupted by user]']
+        visible = ['Please review', 'Explain this:\n' + command, command + '\nIs this expected?']
+        session = {'kind': 'claude', 'session_id': 'claude-controls', 'name': 'Claude controls',
+                   'cwd': str(self.root), 'updated_at': 1009, 'busy': False,
+                   'messages': [{'id': str(i), 'role': 'user', 'content': text, 'internal': False, 'created_at': 1000 + i}
+                                for i, text in enumerate(visible + controls)]}
+        device.request('POST', '/api/device/poll', {'sessions': [session]})
+        agent = self.client.request('GET', '/api/state?view=web')['agents'][0]
+        self.assertEqual(agent['preview'], visible[-1][:140])
+        reply = self.client.request('GET', '/api/agents/' + agent['id'] + '/messages')
+        self.assertEqual([m['content'] for m in reply['messages']], visible)
+        expected = {hashlib.sha256((identity['id'] + ':' + str(i)).encode()).hexdigest()
+                    for i in range(len(visible), len(visible) + len(controls))}
+        self.assertEqual(set(reply['suppressed_message_ids']), expected)
+        self.assertEqual(self.server.database.execute('SELECT COUNT(*) FROM messages WHERE internal=1 AND content<>\'\'').splitlines()[-1], '0')
+
     def test_legacy_codex_runtime_context_is_hidden_without_hiding_real_messages(self):
         identity, device = self.register()
         agents = '# AGENTS.md instructions for /Users/fixture\n\n<INSTRUCTIONS>\nProject rules\n</INSTRUCTIONS>'
