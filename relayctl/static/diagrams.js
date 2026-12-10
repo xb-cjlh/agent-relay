@@ -7,7 +7,7 @@ function diagramFence(token, env) {
   return `<div class="code-block mermaid-block" data-mermaid><div class="code-heading"><span>mermaid</span><button type="button" data-copy-code>复制源码</button></div><div class="mermaid-view" aria-label="Mermaid 图表"><p class="mermaid-status" role="status">正在绘制图表…</p></div><details class="mermaid-source"><summary>查看源码</summary><pre><code>${esc(token.content)}</code></pre></details></div>`;
 }
 
-let diagramEngine, diagramEngineReady, diagramActive, diagramSequence = 0, diagramCacheBytes = 0;
+let diagramEngine, diagramEngineReady, diagramActive, diagramFullscreen, diagramSequence = 0, diagramCacheBytes = 0;
 const diagramQueue = [], diagramPending = new Map(), diagramCache = new Map();
 const diagramObserver = new IntersectionObserver(entries => {
   for (const entry of entries) if (entry.isIntersecting) {
@@ -23,6 +23,7 @@ function diagramFailed(block) {
 }
 
 function clearDiagrams() {
+  diagramFullscreen?.dialog.close();
   diagramObserver.disconnect();
   clearTimeout(diagramActive?.timer);
   for (const frame of document.querySelectorAll('iframe[data-mermaid-frame]')) clearTimeout(frame.diagramTimer);
@@ -60,12 +61,41 @@ function showDiagram(block,result) {
   frame.title = 'Mermaid 图表'; frame.className = 'mermaid-frame';
   frame.setAttribute('sandbox','allow-scripts'); frame.setAttribute('referrerpolicy','no-referrer');
   frame.dataset.mermaidFrame = '';
+  frame.diagramSVG = result.svg;
   frame.addEventListener('load',() => {
     if (frame.isConnected) frame.contentWindow.postMessage({type:'relay-show-mermaid',svg:result.svg,maxHeight:diagramHeightLimit()},'*');
   },{once:true});
   frame.addEventListener('error',() => diagramFailed(block),{once:true});
   frame.diagramTimer = setTimeout(() => diagramFailed(block),15000);
   frame.src = '/diagram.html'; block.querySelector('.mermaid-view').append(frame);
+}
+
+function openDiagramFullscreen(source) {
+  if (!source.isConnected || !source.diagramSVG || diagramFullscreen) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'diagram-fullscreen'; dialog.setAttribute('aria-label','全屏流程图');
+  dialog.innerHTML = '<div class="diagram-fullscreen-heading"><h2>流程图</h2><button type="button" aria-label="退出全屏流程图">退出全屏 <span aria-hidden="true">×</span></button></div><p class="mermaid-status" role="status">正在打开图表…</p>';
+  const frame = document.createElement('iframe');
+  frame.title = '全屏流程图，可缩放和平移'; frame.className = 'diagram-fullscreen-frame';
+  frame.setAttribute('sandbox','allow-scripts'); frame.setAttribute('referrerpolicy','no-referrer');
+  const current = {dialog,frame,source}; diagramFullscreen = current;
+  const failed = () => {
+    if (diagramFullscreen !== current) return;
+    dialog.querySelector('.mermaid-status').textContent = '无法打开图表，请关闭后重试。';
+    frame.hidden = true;
+  };
+  frame.addEventListener('load',() => {
+    if (diagramFullscreen === current) frame.contentWindow.postMessage({type:'relay-show-mermaid',svg:source.diagramSVG,fullscreen:true},'*');
+  },{once:true});
+  frame.addEventListener('error',failed,{once:true});
+  current.failed = failed; current.timer = setTimeout(failed,15000);
+  dialog.querySelector('button').addEventListener('click',() => dialog.close());
+  dialog.addEventListener('close',() => {
+    clearTimeout(current.timer); dialog.remove();
+    if (diagramFullscreen === current) diagramFullscreen = null;
+    if (source.isConnected) source.focus({preventScroll:true});
+  },{once:true});
+  frame.src = '/diagram.html'; dialog.append(frame); document.body.append(dialog); dialog.showModal();
 }
 
 function diagramHeightLimit() { return Math.max(180,Math.min(600,Math.floor(innerHeight*.65))); }
@@ -165,6 +195,21 @@ window.addEventListener('message',event => {
   if (!data) return;
   if (data.type === 'relay-mermaid-rendered' && event.source === diagramEngine?.contentWindow && data.id === diagramActive?.id) {
     finishDiagram(data); return;
+  }
+  const fullscreen = diagramFullscreen;
+  if (fullscreen && event.source === fullscreen.frame.contentWindow) {
+    if (data.type === 'relay-close-mermaid') fullscreen.dialog.close();
+    if (data.type === 'relay-mermaid-result') {
+      clearTimeout(fullscreen.timer);
+      if (data.ok) fullscreen.dialog.querySelector('.mermaid-status').hidden = true;
+      else fullscreen.failed();
+    }
+    return;
+  }
+  if (data.type === 'relay-open-mermaid') {
+    const source = [...document.querySelectorAll('iframe[data-mermaid-frame]')].find(frame => frame.contentWindow === event.source);
+    if (source) openDiagramFullscreen(source);
+    return;
   }
   if (data.type !== 'relay-mermaid-result') return;
   const frame = [...document.querySelectorAll('iframe[data-mermaid-frame]')].find(item => item.contentWindow === event.source);

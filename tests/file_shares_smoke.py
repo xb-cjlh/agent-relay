@@ -8,6 +8,7 @@ from oss_support import OssFixture, upload_image, claims, put
 from test_accounts import PNG
 from test_relay import TOKEN
 from markdown_smoke import MATH, assert_math
+from mermaid_smoke import exercise_diagram_fullscreen
 from playwright.sync_api import sync_playwright, expect
 
 
@@ -51,6 +52,7 @@ def main():
      expect(public.locator('#share-title')).to_have_text('note.md');expect(public.locator('#shared-file-content strong').first).to_have_text('Preview works')
      assert_math(public,public.locator('#shared-file-content'))
      expect(public.locator('iframe.mermaid-frame')).to_have_count(1,timeout=30000)
+     exercise_diagram_fullscreen(public,public.locator('[data-mermaid]'),mobile)
      assert public.evaluate('window.pwned') is None
      assert 'private answer' not in public.locator('body').inner_text()
      public.locator('[data-unshared]').click();expect(public.locator('#share-status')).to_contain_text('未包含')

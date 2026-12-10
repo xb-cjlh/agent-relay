@@ -15,7 +15,7 @@ function configureMermaid(mermaid) { mermaid.initialize({
   flowchart:{htmlLabels:false},
   themeVariables:{fontFamily:'sans-serif',fontSize:'14px',primaryColor:'#f3f6ed',primaryTextColor:'#46543b',primaryBorderColor:'#a7b995',lineColor:'#7f936c',secondaryColor:'#eef3f6',tertiaryColor:'#fbfcf8'}
 }); }
-function displayDiagram(svg, maxHeight) {
+function displayDiagram(svg, maxHeight, fullscreen = false) {
   const container = document.getElementById('diagram'); container.innerHTML = svg;
   for (const link of container.querySelectorAll('a')) {
     link.removeAttribute('href'); link.removeAttribute('xlink:href'); link.removeAttribute('target');
@@ -25,7 +25,8 @@ function displayDiagram(svg, maxHeight) {
   drawing.style.width = box.width + 'px'; drawing.style.height = box.height + 'px'; drawing.style.maxWidth = 'none';
   container.style.width = box.width + 'px'; container.style.height = box.height + 'px';
   document.getElementById('diagram-viewer').hidden = false;
-  diagramView = {width:box.width,height:box.height,scale:1,x:0,y:0,fitted:true,maxHeight:600,lastHeight:0,viewportWidth:0,viewportHeight:0};
+  diagramView = {width:box.width,height:box.height,scale:1,x:0,y:0,fitted:true,maxHeight:600,lastHeight:0,viewportWidth:0,viewportHeight:0,fullscreen};
+  document.getElementById('diagram-fullscreen').hidden = fullscreen;
   setDiagramHeightLimit(maxHeight); layoutDiagram();
 }
 
@@ -59,7 +60,7 @@ function layoutDiagram() {
   if (!diagramView) return;
   const viewport = document.getElementById('diagram-viewport'), view = diagramView;
   const toolbarHeight = document.getElementById('diagram-toolbar').offsetHeight;
-  const height = Math.ceil(Math.max(180,Math.min(view.maxHeight,view.height*Math.min(1,Math.max(1,viewport.clientWidth-24)/view.width)+24+toolbarHeight)));
+  const height = view.fullscreen ? innerHeight : Math.ceil(Math.max(180,Math.min(view.maxHeight,view.height*Math.min(1,Math.max(1,viewport.clientWidth-24)/view.width)+24+toolbarHeight)));
   if (height !== view.lastHeight) {
     view.lastHeight = height;
     parent.postMessage({type:'relay-mermaid-result',ok:true,height},'*');
@@ -83,6 +84,14 @@ function zoomDiagram(scale, x, y) {
   view.scale = scale; view.fitted = false; paintDiagram();
 }
 const viewport = document.getElementById('diagram-viewport'), pointers = new Map();
+document.getElementById('diagram-fullscreen').addEventListener('click',() => {
+  if (diagramView) parent.postMessage({type:'relay-open-mermaid'},'*');
+});
+document.addEventListener('keydown',event => {
+  if (event.key === 'Escape' && diagramView?.fullscreen) {
+    event.preventDefault(); parent.postMessage({type:'relay-close-mermaid'},'*');
+  }
+});
 document.getElementById('zoom-in').addEventListener('click',() => zoomDiagram(diagramView.scale*1.25));
 document.getElementById('zoom-out').addEventListener('click',() => zoomDiagram(diagramView.scale/1.25));
 document.getElementById('zoom-fit').addEventListener('click',fitDiagram);
@@ -151,7 +160,7 @@ window.addEventListener('message',async event => {
     displayed = true;
     try {
       if (typeof data.svg !== 'string' || data.svg.length > 4000000) throw new Error('Diagram size');
-      displayDiagram(data.svg,data.maxHeight);
+      displayDiagram(data.svg,data.maxHeight,data.fullscreen === true);
     } catch { parent.postMessage({type:'relay-mermaid-result',ok:false},'*'); }
   }
   if (data?.type === 'relay-resize-mermaid' && displayed && diagramView) { setDiagramHeightLimit(data.maxHeight); layoutDiagram(); }

@@ -465,6 +465,16 @@ a.file-entry-name { color: inherit; text-decoration: underline; text-underline-o
 .mermaid-engine { position:fixed;left:-10000px;top:0;width:1200px;height:800px;visibility:hidden;pointer-events:none;border:0; }
 .mermaid-source { border-top: 1px solid #e9eddf; }
 .mermaid-source summary { padding: 8px 12px; cursor: pointer; font-size: 11px; color: #7b806e; }
+dialog.diagram-fullscreen { position: fixed; inset: 0; margin: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; width: 100%; max-width: none; height: 100dvh; max-height: none; border: 0; border-radius: 0; background: #fff; overflow: hidden; }
+.diagram-fullscreen[open] { display: flex; flex-direction: column; }
+.diagram-fullscreen-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-shrink: 0; min-height: 48px; padding: 0 16px; border-bottom: 1px solid #edf0e7; }
+.diagram-fullscreen-heading h2 { margin: 0; font-size: 14px; font-weight: 500; }
+.diagram-fullscreen-heading button { display: flex; align-items: center; gap: 12px; min-height: 44px; border: 0; background: transparent; color: #53664b; cursor: pointer; font-size: 13px; touch-action: manipulation; }
+.diagram-fullscreen-heading button span { font-size: 22px; }
+.diagram-fullscreen-frame { display: block; flex: 1; width: 100%; min-height: 0; border: 0; }
+.diagram-fullscreen-frame[hidden] { display: none; }
+.diagram-fullscreen .mermaid-status[hidden] { display: none; }
+body:has(dialog.diagram-fullscreen[open]) { overflow: hidden; }
 
 #notification-count{margin-left:auto;font-size:12px;background:var(--accent,#bbf773);color:#17201d;border-radius:12px;padding:1px 7px}
 #notification-list{margin-top:20px}

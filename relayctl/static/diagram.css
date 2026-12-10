@@ -11,6 +11,8 @@ body:has(#diagram-viewer:not([hidden])) { overflow: hidden; }
 #zoom-level { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
 .diagram-hint, .diagram-touch-hint { margin-left: auto; white-space: nowrap; color: #92998b; }
 .diagram-touch-hint { display: none; }
+#diagram-fullscreen { flex-shrink: 0; margin-left: 8px; }
+#diagram-fullscreen[hidden] { display: none; }
 #diagram-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; outline-offset: -2px; }
 #diagram-viewport.dragging { cursor: grabbing; }
 #diagram { position: absolute; top: 0; left: 0; transform-origin: 0 0; user-select: none; }
@@ -23,3 +25,7 @@ button:focus-visible, #diagram-viewport:focus-visible { outline: 2px solid #7393
   .diagram-touch-hint { display: inline; font-size: 10px; }
 }
 @media (max-width: 380px) { .diagram-hint, .diagram-touch-hint { display: none; } }
+@media (max-width: 480px) {
+  .diagram-touch-hint { display: none; }
+  #diagram-fullscreen { margin-left: auto; }
+}

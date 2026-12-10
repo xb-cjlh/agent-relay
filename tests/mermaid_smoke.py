@@ -37,6 +37,61 @@ def fitted_geometry(frame):
    overflow:document.documentElement.scrollWidth>innerWidth,scale:diagramView.scale};
  }''')
 
+def exercise_diagram_fullscreen(page, block, mobile=False):
+ block.scroll_into_view_if_needed()
+ expect(block).to_have_attribute('data-diagram-rendered','1',timeout=30000)
+ inline=block.frame_locator('iframe')
+ inline.locator('#zoom-in').click()
+ transform=inline.locator('#diagram').evaluate('(el)=>el.style.transform')
+ inline.locator('body').evaluate('()=>window.fullscreenOrigin="original"')
+ scroll=page.evaluate('()=>({page:scrollY,message:document.getElementById("message-scroll")?.scrollTop,preview:document.getElementById("file-preview-content")?.scrollTop})')
+ requests=[]
+ def record(request):
+  if '/vendor/mermaid' in request.url:requests.append(request.url)
+ page.on('request',record)
+ inline.locator('#diagram-fullscreen').click()
+ dialog=page.locator('dialog.diagram-fullscreen')
+ expect(dialog).to_be_visible()
+ full=dialog.frame_locator('iframe')
+ expect(full.locator('svg')).to_be_visible(timeout=10000)
+ full.locator('body').evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+ bounds=dialog.bounding_box()
+ assert abs(bounds['x'])<1 and abs(bounds['y'])<1,bounds
+ assert abs(bounds['width']-page.evaluate('innerWidth'))<1 and abs(bounds['height']-page.evaluate('innerHeight'))<1,bounds
+ assert fitted_geometry(full)['fits']
+ expect(full.locator('#diagram-fullscreen')).to_be_hidden()
+ fitted=fitted_geometry(full)['scale']
+ full.locator('#zoom-in').click();assert fitted_geometry(full)['scale']>fitted
+ full.locator('#zoom-actual').click();assert fitted_geometry(full)['scale']==1
+ full.locator('#zoom-fit').click();assert fitted_geometry(full)['fits']
+ view=full.locator('#diagram-viewport');view.focus();view.press('+')
+ before=full.locator('#diagram').evaluate('(el)=>el.style.transform')
+ view.press('ArrowLeft');assert full.locator('#diagram').evaluate('(el)=>el.style.transform')!=before
+ assert full.locator('body').evaluate('()=>{try{return !parent.document}catch{return true}}')
+ # Only the currently open viewer can ask its parent to close the dialog.
+ page.evaluate("postMessage({type:'relay-close-mermaid'},'*')")
+ expect(dialog).to_be_visible()
+ view.press('Escape');expect(dialog).to_have_count(0)
+ assert inline.locator('body').evaluate('window.fullscreenOrigin')=='original'
+ assert inline.locator('#diagram').evaluate('(el)=>el.style.transform')==transform
+ restored=page.evaluate('()=>({page:scrollY,message:document.getElementById("message-scroll")?.scrollTop,preview:document.getElementById("file-preview-content")?.scrollTop})')
+ assert restored==scroll, {'before':scroll,'after':restored}
+ page.evaluate("postMessage({type:'relay-open-mermaid'},'*')")
+ expect(dialog).to_have_count(0)
+ inline.locator('#diagram-fullscreen').click();expect(dialog).to_be_visible()
+ full=dialog.frame_locator('iframe')
+ expect(full.locator('svg')).to_be_visible(timeout=10000)
+ original=page.viewport_size
+ page.set_viewport_size({'width':max(320,original['width']-30),'height':max(300,original['height']-100)})
+ full.locator('body').evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+ assert fitted_geometry(full)['fits']
+ page.set_viewport_size(original)
+ full.locator('body').evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+ dialog.get_by_role('button',name='退出全屏流程图').click();expect(dialog).to_have_count(0)
+ assert not requests, 'full-screen loaded Mermaid instead of reusing the SVG'
+ page.remove_listener('request',record)
+ inline.locator('#zoom-fit').click()
+
 def exercise_diagram_view(page, block, mobile=False):
  block.scroll_into_view_if_needed()
  frame=block.frame_locator('iframe')
@@ -151,6 +206,7 @@ def main():
       assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
       exercise_diagram_view(page,blocks.nth(0),name=='WebKit')
       exercise_diagram_view(page,blocks.nth(1),name=='WebKit')
+      exercise_diagram_fullscreen(page,blocks.nth(0),name=='WebKit')
       before=blocks.nth(0).locator('iframe').get_attribute('height')
       page.evaluate("postMessage({type:'relay-mermaid-result',ok:true,height:1},'*')")
       assert blocks.nth(0).locator('iframe').get_attribute('height')==before
@@ -173,6 +229,7 @@ def main():
      expect(preview.locator('[data-diagram-rendered]')).to_have_count(2,timeout=30000)
      expect(preview.locator('[data-mermaid]').nth(2).locator('details')).to_have_attribute('open','')
      exercise_diagram_view(page,preview.locator('[data-mermaid]').nth(1),name=='WebKit')
+     exercise_diagram_fullscreen(page,preview.locator('[data-mermaid]').nth(1),name=='WebKit')
      if name=='Chromium':
       page.locator('#fullscreen-file-preview').click()
       exercise_diagram_view(page,preview.locator('[data-mermaid]').nth(1))
