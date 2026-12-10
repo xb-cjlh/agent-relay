@@ -73,8 +73,8 @@ function showDiagram(block,result) {
 function openDiagramFullscreen(source) {
   if (!source.isConnected || !source.diagramSVG || diagramFullscreen) return;
   const dialog = document.createElement('dialog');
-  dialog.className = 'diagram-fullscreen'; dialog.setAttribute('aria-label','全屏流程图');
-  dialog.innerHTML = '<div class="diagram-fullscreen-heading"><h2>流程图</h2><button type="button" aria-label="退出全屏流程图">退出全屏 <span aria-hidden="true">×</span></button></div><p class="mermaid-status" role="status">正在打开图表…</p>';
+  dialog.className = 'diagram-fullscreen'; dialog.setAttribute('aria-label','全屏流程图'); dialog.tabIndex = -1;
+  dialog.innerHTML = '<div class="diagram-fullscreen-heading"><h2>流程图</h2><button type="button" aria-label="退出全屏流程图" title="退出全屏（Esc）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><p class="mermaid-status" role="status">正在打开图表…</p>';
   const frame = document.createElement('iframe');
   frame.title = '全屏流程图，可缩放和平移'; frame.className = 'diagram-fullscreen-frame';
   frame.setAttribute('sandbox','allow-scripts'); frame.setAttribute('referrerpolicy','no-referrer');
@@ -95,7 +95,7 @@ function openDiagramFullscreen(source) {
     if (diagramFullscreen === current) diagramFullscreen = null;
     if (source.isConnected) source.focus({preventScroll:true});
   },{once:true});
-  frame.src = '/diagram.html'; dialog.append(frame); document.body.append(dialog); dialog.showModal();
+  frame.src = '/diagram.html'; dialog.append(frame); document.body.append(dialog); dialog.showModal(); dialog.focus({preventScroll:true});
 }
 
 function diagramHeightLimit() { return Math.max(180,Math.min(600,Math.floor(innerHeight*.65))); }

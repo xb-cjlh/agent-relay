@@ -26,6 +26,7 @@ function displayDiagram(svg, maxHeight, fullscreen = false) {
   container.style.width = box.width + 'px'; container.style.height = box.height + 'px';
   document.getElementById('diagram-viewer').hidden = false;
   diagramView = {width:box.width,height:box.height,scale:1,x:0,y:0,fitted:true,maxHeight:600,lastHeight:0,viewportWidth:0,viewportHeight:0,fullscreen};
+  document.documentElement.classList.toggle('diagram-fullscreen-view',fullscreen);
   document.getElementById('diagram-fullscreen').hidden = fullscreen;
   setDiagramHeightLimit(maxHeight); layoutDiagram();
 }

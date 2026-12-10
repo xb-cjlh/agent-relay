@@ -29,3 +29,14 @@ button:focus-visible, #diagram-viewport:focus-visible { outline: 2px solid #7393
   .diagram-touch-hint { display: none; }
   #diagram-fullscreen { margin-left: auto; }
 }
+.diagram-fullscreen-view #diagram-toolbar { position: absolute; z-index: 1; bottom: 24px; left: 50%; transform: translateX(-50%); height: 44px; gap: 2px; padding: 5px; border: 1px solid #e7ebe2; border-radius: 12px; background: #fff; box-shadow: 0 4px 20px #293b2210; white-space: nowrap; }
+.diagram-fullscreen-view #diagram-toolbar button { height: 32px; min-width: 32px; border-radius: 7px; color: #5c6b52; }
+.diagram-fullscreen-view #zoom-level { min-width: 48px; color: #798570; font-size: 12px; }
+.diagram-fullscreen-view #zoom-fit { margin-left: 5px; border-left: 1px solid #e8ece3; border-radius: 0 7px 7px 0; padding-left: 12px; }
+.diagram-fullscreen-view .diagram-hint, .diagram-fullscreen-view .diagram-touch-hint { display: none; }
+.diagram-fullscreen-view #diagram-viewport { margin: 64px 24px 88px; }
+@media (pointer: coarse) {
+  .diagram-fullscreen-view #diagram-toolbar { height: 54px; border-radius: 15px; }
+  .diagram-fullscreen-view #diagram-toolbar button { min-width: 44px; height: 44px; }
+}
+@media (max-width: 480px) { .diagram-fullscreen-view #diagram-viewport { margin: 64px 12px 92px; } }
