@@ -19,6 +19,7 @@ final class Store {
     final Path directory, files;
     final DataSource datasource;
     final FileStore fileStore;
+    final ToolActivity toolActivity;
     private final ThreadLocal<Connection> connections = new ThreadLocal<>();
     final ObjectMapper json;
     private final ThreadLocal<String> owners = new ThreadLocal<>();
@@ -30,6 +31,7 @@ final class Store {
         this.json = json;
         this.datasource = datasource;
         this.fileStore = new FileStore(this,oss);
+        this.toolActivity = new ToolActivity(this);
         directory = Path.of(data).toAbsolutePath().normalize();
         Files.createDirectories(directory, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         files = directory.resolve("files"); Files.createDirectories(files, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
@@ -399,7 +401,7 @@ final class Store {
         }
         var approvals=rows("SELECT p.* FROM job_approvals p JOIN jobs j ON j.id=p.job_id WHERE j.agent_id=? AND p.decision='pending' AND j.status='running' ORDER BY p.created_at LIMIT 32",agent.get("id"));
         for(var approval:approvals)approval.put("details",decode(approval.get("details")));
-        return map("agent",agent,"messages",messages.subList(Math.max(0,messages.size()-limit),messages.size()),"has_more",messages.size()>limit,"active_jobs",active,"approvals",approvals,"suppressed_message_ids",suppressed);
+        return map("agent",agent,"messages",messages.subList(Math.max(0,messages.size()-limit),messages.size()),"has_more",messages.size()>limit,"active_jobs",active,"approvals",approvals,"tool_activity",toolActivity.recent(text(agent.get("id"))),"suppressed_message_ids",suppressed);
     }
     private static final Pattern NATIVE_IMAGE = Pattern.compile("<image name=\\[Image #(\\d+)\\] path=\"([^\"\\r\\n]+)\">\\s*</image>");
     // Codex serializes attached local images as trailing text in its transcript.
@@ -520,6 +522,7 @@ final class Store {
             String reason=text(session.getOrDefault("control_reason",""));
             if (!Set.of("","outside_roots","cwd_missing","cli_missing").contains(reason)) throw new ApiException("会话状态无效");
             update("UPDATE agents SET external_busy=?,last_activity=?,cwd=?,controllable=?,control_reason=? WHERE id=?",truth(session.get("busy")) ? 1:0,updated,cwd,truth(control) ? 1:0,reason,agentId);
+            if(session.containsKey("tool_activity"))toolActivity.record(agentId,"native:"+agentId,session.get("tool_activity"));
             if(session.containsKey("title")) {
                 Object titleValue=session.get("title");
                 if(!(titleValue instanceof String title) || title.codePointCount(0,title.length())>256 || title.indexOf('\0')>=0)throw new ApiException("会话标题格式无效");
@@ -664,6 +667,7 @@ final class Store {
             String output=tail(text(item.getOrDefault("output","")),MAX_OUTPUT);
             var owned=rows("SELECT * FROM jobs WHERE id=? AND device_id=? AND status IN ('running','cancelling')",item.get("id"),deviceId);
             if(!owned.isEmpty())observeOutput(owned.get(0),output);
+            if(!owned.isEmpty()&&owned.get(0).get("agent_id")!=null&&item.containsKey("tool_activity"))toolActivity.record(text(owned.get(0).get("agent_id")),text(owned.get(0).get("id")),item.get("tool_activity"));
             update("UPDATE jobs SET output=?,diagnostics=?,lease_until=? WHERE id=? AND device_id=? AND status IN ('running','cancelling')",output,tail(text(item.getOrDefault("diagnostics","")),8000),now()+60,item.get("id"),deviceId);
         }
         var cancel = new ArrayList<Object>(); for (var j : rows("SELECT id FROM jobs WHERE device_id=? AND status='cancelling'",deviceId)) cancel.add(j.get("id"));
@@ -737,6 +741,7 @@ final class Store {
             artifactId=fileStore.complete(deviceId,j,object(body.get("file")));
         }
         if (j.get("agent_id")!=null) {
+            if(body.containsKey("tool_activity"))toolActivity.record(text(j.get("agent_id")),jobId,body.get("tool_activity"));
             if (sid!=null) update("UPDATE agents SET session_id=? WHERE id=?",sid,j.get("agent_id"));
             if(!truth(body.get("steered")) && !truth(body.get("steering")))update("UPDATE agents SET external_busy=0 WHERE id=?",j.get("agent_id"));
         }

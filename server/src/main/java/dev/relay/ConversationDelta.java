@@ -45,7 +45,7 @@ final class ConversationDelta {
         Set<String> suppressed=new HashSet<>();before.path("suppressed_message_ids").forEach(id->suppressed.add(id.asText()));
         after.path("suppressed_message_ids").forEach(id->{if(!suppressed.contains(id.asText())&&!oldMessages.containsKey(id.asText()))removed.add(id);});
         ObjectNode metadata=result.putObject("metadata");
-        for(String key:List.of("agent","active_jobs","approvals"))
+        for(String key:List.of("agent","active_jobs","approvals","tool_activity"))
             if(!Objects.equals(before.get(key),after.get(key)))metadata.set(key,after.path(key));
         if(added.isEmpty()&&patches.isEmpty()&&removed.isEmpty()&&metadata.isEmpty())return null;
         ObjectNode versions=result.putObject("message_versions");

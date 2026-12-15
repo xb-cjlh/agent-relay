@@ -10,6 +10,8 @@ Relay is an early, self-hostable version. Hosting your own server gives you cont
 
 Choose a model beside the composer or when creating a session. The selection is saved per session; model lists come from the native Codex / Claude Code CLI on the target device (Relay CLI 0.7.5+). Messages added during a running turn keep its model; switching takes effect on the next turn.
 
+The execution panel above the composer shows live tool calls, commands, output, and completion status. It follows new output until you scroll back; use “Back to latest” to resume. Codex, Claude Code, and discovered local sessions are supported with CLI 0.7.8+ and a daemon restart. Recent tool records have size limits and exclude model reasoning and public conversation shares.
+
 ## Use the hosted service
 
 You can use the **[Relay hosted service](https://relay.chaojibot.com)** directly, without deploying a server:

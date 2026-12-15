@@ -85,6 +85,7 @@ type Task struct {
 	mu                                   sync.Mutex
 	output, partial, session, modelError string
 	diagnostics                          string
+	tools                                toolLog
 	result                               M
 	cancel                               context.CancelFunc
 	ctx                                  context.Context
@@ -126,7 +127,7 @@ func (t *Task) progress() M {
 	if t.session != "" {
 		sid = t.session
 	}
-	return M{"id": t.job["id"], "output": tail(t.output+t.partial, MaxOutput), "diagnostics": t.diagnostics, "session_id": sid, "steerable": t.codexPath != "" && t.codexTurn != ""}
+	return M{"id": t.job["id"], "output": tail(t.output+t.partial, MaxOutput), "diagnostics": t.diagnostics, "tool_activity": t.tools.snapshot(), "session_id": sid, "steerable": t.codexPath != "" && t.codexTurn != ""}
 }
 
 func (t *Task) codexControl() string {
@@ -170,6 +171,7 @@ func (t *Task) consume(line []byte, kind string) {
 			t.session = str(e["thread_id"])
 		}
 		item := obj(e["item"])
+		t.tools.codexItem(item, e["type"] == "item.completed", float64(time.Now().UnixMilli())/1000)
 		if item["type"] == "agent_message" {
 			if e["type"] == "item.updated" {
 				t.partial = tail(str(item["text"]), MaxOutput)
@@ -191,6 +193,7 @@ func (t *Task) consume(line []byte, kind string) {
 			appendText(msg + "\n")
 		}
 	} else {
+		t.tools.claude(e, timestamp(e["timestamp"], float64(time.Now().UnixMilli())/1000))
 		if sid := str(e["session_id"]); sid != "" {
 			t.session = sid
 		}
@@ -283,9 +286,13 @@ func (t *Task) run(roots []string, writable bool) {
 	if result == nil {
 		result = M{"status": "failed", "error": "任务意外终止"}
 	}
+	t.mu.Lock()
+	t.tools.finish(str(result["status"]), float64(time.Now().UnixMilli())/1000)
+	t.mu.Unlock()
 	progress := t.progress()
 	result["output"] = progress["output"]
 	result["diagnostics"] = progress["diagnostics"]
+	result["tool_activity"] = progress["tool_activity"]
 	if progress["session_id"] != nil {
 		result["session_id"] = progress["session_id"]
 	}

@@ -6,7 +6,7 @@ cli:
 	go build -o bin/relayctl ./cmd/relayctl
 
 downloads:
-	python3 scripts/build_downloads.py --version $(or $(VERSION),0.7.7)
+	python3 scripts/build_downloads.py --version $(or $(VERSION),0.7.8)
 
 server:
 	mvn -B -f server/pom.xml package

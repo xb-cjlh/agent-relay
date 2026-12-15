@@ -99,6 +99,11 @@ func TestSharedCodexContinuesOriginalThreadAndRestoresPermissions(t *testing.T) 
 							if task.progress()["output"] != "live " {
 								t.Error("streaming text was not visible before completion")
 							}
+							entries := task.progress()["tool_activity"].([]M)
+							if len(entries) != 1 || entries[0]["output"] != "test started\n" || entries[0]["status"] != "running" {
+								t.Error("tool progress missing before completion", entries)
+							}
+							notify(conn, "item/completed", M{"threadId": "native-session", "turnId": "ours", "item": M{"type": "commandExecution", "id": "tool-owned", "command": "go test ./...", "aggregatedOutput": "test started\nPASS\n", "exitCode": 0}})
 							notify(conn, "item/completed", M{"threadId": "native-session", "turnId": "ours", "item": M{"type": "agentMessage", "text": "live answer"}})
 							notify(conn, "turn/completed", M{"threadId": "native-session", "turn": M{"id": "ours", "status": "completed"}})
 						}
@@ -123,6 +128,9 @@ func TestSharedCodexContinuesOriginalThreadAndRestoresPermissions(t *testing.T) 
 						conn.WriteJSON(M{"id": "remote-approval", "method": "item/commandExecution/requestApproval", "params": M{"threadId": "native-session", "turnId": "ours"}})
 						notify(conn, "item/agentMessage/delta", M{"threadId": "other-thread", "turnId": "ours", "delta": "wrong thread"})
 						notify(conn, "item/agentMessage/delta", M{"threadId": "native-session", "turnId": "other-turn", "delta": "wrong turn"})
+						notify(conn, "item/started", M{"threadId": "native-session", "turnId": "other-turn", "item": M{"type": "commandExecution", "id": "tool-other", "command": "private other turn"}})
+						notify(conn, "item/started", M{"threadId": "native-session", "turnId": "ours", "item": M{"type": "commandExecution", "id": "tool-owned", "command": "go test ./..."}})
+						notify(conn, "item/commandExecution/outputDelta", M{"threadId": "native-session", "turnId": "ours", "itemId": "tool-owned", "delta": "test started\n"})
 						notify(conn, "item/agentMessage/delta", M{"threadId": "native-session", "turnId": "ours", "delta": "live "})
 						rpcReply(conn, req, M{"turn": M{"id": "ours", "status": "inProgress"}})
 					}

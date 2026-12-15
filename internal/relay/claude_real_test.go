@@ -102,6 +102,12 @@ for line in sys.stdin:
 			if task.result["status"] != "succeeded" || !strings.Contains(str(task.result["output"]), "loopback Claude fixture complete") {
 				t.Fatal(task.result)
 			}
+			if mode == "writable" {
+				entries := task.result["tool_activity"].([]M)
+				if len(entries) != 2 || entries[0]["status"] != "succeeded" || !strings.Contains(str(entries[0]["input"]), "python3") {
+					t.Fatal("native Claude tool activity missing", entries)
+				}
+			}
 			if mode == "resume-with-writes" {
 				sid := str(task.result["session_id"])
 				if sid == "" {

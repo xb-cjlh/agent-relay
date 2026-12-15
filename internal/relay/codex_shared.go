@@ -508,6 +508,13 @@ func (t *Task) followCodexTurn(ctx context.Context, rpc *codexRPC, sid, turnID s
 			}
 		}
 		t.mu.Lock()
+		at := float64(time.Now().UnixMilli()) / 1000
+		switch message["method"] {
+		case "item/started", "item/completed":
+			t.tools.codexItem(obj(params["item"]), message["method"] == "item/completed", at)
+		case "item/commandExecution/outputDelta":
+			t.tools.result(str(params["itemId"]), str(params["delta"]), "", at, true)
+		}
 		switch message["method"] {
 		case "item/agentMessage/delta":
 			t.partial = tail(t.partial+str(params["delta"]), MaxOutput)

@@ -140,6 +140,10 @@ func TestClaudePermissionsAgainstRealCLI(t *testing.T) {
 			if (err == nil) != (decision != "decline") {
 				t.Fatalf("native Claude ignored %s decision: %v", decision, err)
 			}
+			entries := task.result["tool_activity"].([]M)
+			if len(entries) != 1 || entries[0]["name"] != "Bash" || (decision != "decline" && entries[0]["status"] != "succeeded") {
+				t.Fatal("native Claude tool activity missing", entries)
+			}
 			sid := str(task.result["session_id"])
 			if sid == "" {
 				t.Fatal("missing native session ID")
@@ -267,6 +271,10 @@ base_url = "` + model.URL + `/v1"
 			_, err := os.Stat(file)
 			if (err == nil) != (decision != "decline") {
 				t.Fatalf("native Codex ignored %s decision: %v", decision, err)
+			}
+			entries := task.result["tool_activity"].([]M)
+			if len(entries) != 1 || entries[0]["name"] != "Shell" || (decision != "decline" && entries[0]["status"] != "succeeded") {
+				t.Fatal("native Codex tool activity missing", entries)
 			}
 			sid := str(task.result["session_id"])
 			if sid == "" {

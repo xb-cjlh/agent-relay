@@ -19,6 +19,7 @@ type trackedFile struct {
 	meta                          M
 	offset, mtime, size, released int64
 	titles                        transcriptTitles
+	tools                         toolLog
 }
 type Mirror struct {
 	roots         []string
@@ -358,6 +359,12 @@ func (m *Mirror) readChanges(path string, t *trackedFile, stat os.FileInfo) {
 		if json.Unmarshal(line, &event) != nil {
 			continue
 		}
+		at := timestamp(event["timestamp"], float64(stat.ModTime().UnixNano())/1e9)
+		if meta["kind"] == "claude" {
+			t.tools.claude(event, at)
+		} else {
+			t.tools.codexNative(event, at)
+		}
 		msg := parseMessage(event, meta, float64(stat.ModTime().UnixNano())/1e9)
 		if msg == nil {
 			continue
@@ -383,6 +390,7 @@ func (m *Mirror) readChanges(path string, t *trackedFile, stat os.FileInfo) {
 		batch[k] = v
 	}
 	batch["messages"] = messages
+	batch["tool_activity"] = t.tools.snapshot()
 }
 
 // Transcript mtime also changes for title/configuration/snapshot writes. Only

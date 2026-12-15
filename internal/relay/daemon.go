@@ -214,6 +214,7 @@ func runDaemon(ctx context.Context, admin *Client, name string, roots []string, 
 	caps["directory_files"] = true
 	caps["file_watch"] = true
 	caps["model_selection"] = true
+	caps["tool_activity"] = true
 	models := startModelCatalog(ctx)
 	// Legacy roots is a compatibility field for old servers, not a user setting.
 	if !virtual {

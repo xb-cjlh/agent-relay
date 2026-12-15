@@ -50,6 +50,7 @@ let conversationSaveTimer;
 let stateConnected = false, conversationConnected = true;
 let suppressedMessages = new Set();
 let activeJobs = [];
+let toolActivity = [];
 let approvals = [];
 let refreshing = false, generation = 0, conversationRequest = 0;
 let firstMessages = true, sending = false, connected = true, loadingOlder = false;
@@ -99,6 +100,7 @@ async function logout(localOnly=false) {
   clearTimeout(conversationSaveTimer);
   conversationStream?.close(); conversationStream = null; suppressedMessages.clear();
   stateStream?.close(); stateStream = null; stateConnected = false; conversationConnected = true;
+  toolActivity = []; window.RelayToolActivity?.clear();
   window.RelayViewCache.clear(cacheOwner);
   pendingModels.clear();
   clearDiagrams();
@@ -412,6 +414,7 @@ function selectAgent(id,closeSidebar=true,load=true) {
   conversationStream?.close(); conversationStream = null; suppressedMessages.clear();
   setStreamConnected('conversation',false);
   selected = id; conversationRequest++; messages = new Map(); activeJobs = []; approvals = []; renderApprovals(); firstMessages = true;
+  toolActivity = []; window.RelayToolActivity?.clear();
   $('messages').replaceChildren(); $('new-messages').hidden = true; $('load-older').hidden = true;
   $('prompt').value = drafts.get(id) ?? sessionStorage.getItem('relay-draft:' + id) ?? '';
   sessionStorage.setItem('relay-selected', id);
@@ -448,6 +451,7 @@ function renderHeader() {
   $('conversation-meta').title = agent?.cwd || '';
   const running = activeJobs.some(j => ['running','cancelling'].includes(j.status));
   const busy = running || agent?.busy;
+  window.RelayToolActivity?.update(toolActivity,{active:!!busy,online:!!device?.online && connected,supported:!!device?.capabilities.tool_activity});
   const readOnly = agent && agent.controllable !== undefined && !agent.controllable;
   const upgradeRequired = agent && !device?.capabilities.unlimited_tasks;
   $('conversation-status').innerHTML = agent ? `<span class="dot ${device?.online && connected ? busy ? 'busy' : 'online' : 'offline'}"></span>${!connected ? '连接中断' : !device?.online ? '设备离线' : approvals.length ? '等待审批' : busy ? '正在回复' : '在线'}` : '';
@@ -534,6 +538,7 @@ function receiveConversation(reply, before, snapshot=false) {
   const metadata = reply.metadata || reply;
   if (!before && Object.hasOwn(metadata,'active_jobs')) activeJobs = metadata.active_jobs;
   if (!before && Object.hasOwn(metadata,'approvals')) approvals = metadata.approvals || [];
+  if (!before && Object.hasOwn(metadata,'tool_activity')) toolActivity = metadata.tool_activity || [];
   if (before || firstMessages) $('load-older').hidden = !metadata.has_more;
   renderMessages(); renderApprovals(); renderHeader();
   if (before) scroller.scrollTop = oldTop + scroller.scrollHeight - oldHeight;

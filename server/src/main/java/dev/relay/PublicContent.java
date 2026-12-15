@@ -19,7 +19,7 @@ final class PublicContent {
     private static final Set<String> CACHEABLE_ASSETS = Set.of("/view-cache.js","/state-stream.js","/conversation-stream.js","/app.js","/voice-input.js","/notifications.js","/manifest.webmanifest","/icons/relay-192.png","/icons/relay-512.png","/diagrams.js","/diagram-renderer.js","/diagram.css","/vendor/mermaid.min.js","/file-cache.js","/file-preview.js","/file-text.js","/account.js","/image-upload.js","/style.css","/favicon.svg","/docs.js","/docs.css","/vendor/spark-md5.min.js","/vendor/markdown-it.min.js");
     static boolean mermaidModule(String path) { return path.matches("/vendor/mermaid-12\\.3\\.0/(mermaid\\.esm\\.min\\.mjs|relay-common-v1\\.mjs|chunks/mermaid\\.esm\\.min/[a-zA-Z0-9_-]+\\.mjs)"); }
     static boolean mathAsset(String path) { return path.matches("/vendor/(katex-0\\.19\\.1/(katex\\.min\\.(js|css)|LICENSE|fonts/KaTeX_[a-zA-Z0-9_-]+\\.(woff2?|ttf))|markdown-it-texmath(-1\\.0\\.0\\.js|\\.LICENSE))"); }
-    static boolean cacheableAsset(String path) { return CACHEABLE_ASSETS.contains(path) || mermaidModule(path) || mathAsset(path) || path.equals("/math.js") || path.equals("/math.css"); }
+    static boolean cacheableAsset(String path) { return path.equals("/tool-activity.js") || CACHEABLE_ASSETS.contains(path) || mermaidModule(path) || mathAsset(path) || path.equals("/math.js") || path.equals("/math.css"); }
     private final Path downloads;
     private final DesktopDownloads desktop;
     private final PublicOrigin origin;
@@ -38,7 +38,7 @@ final class PublicContent {
         var download=desktop.get(path,head);
         if(download!=null)return download;
         String file=Map.ofEntries(
-            Map.entry("/","static/index.html"), Map.entry("/app.js","static/app.js"),
+            Map.entry("/","static/index.html"), Map.entry("/app.js","static/app.js"), Map.entry("/tool-activity.js","static/tool-activity.js"),
             Map.entry("/conversation-stream.js","static/conversation-stream.js"),
             Map.entry("/state-stream.js","static/state-stream.js"),
             Map.entry("/view-cache.js","static/view-cache.js"),
