@@ -95,3 +95,7 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## js-sha256 0.11.1
+
+The browser attachment hashing worker uses [js-sha256](https://github.com/emn178/js-sha256), by Chen, Yi-Cyuan, under the MIT license. The bundled license is at `relayctl/static/vendor/js-sha256.LICENSE`.

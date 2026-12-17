@@ -215,6 +215,7 @@ func runDaemon(ctx context.Context, admin *Client, name string, roots []string, 
 	caps["file_watch"] = true
 	caps["model_selection"] = true
 	caps["tool_activity"] = true
+	caps["max_attachment_bytes"] = MaxAttachment
 	models := startModelCatalog(ctx)
 	// Legacy roots is a compatibility field for old servers, not a user setting.
 	if !virtual {

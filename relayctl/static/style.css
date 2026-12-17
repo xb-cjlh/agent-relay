@@ -371,6 +371,10 @@ html { -webkit-text-size-adjust: 100%; }
 .composer-actions > div { min-width: 0; }
 #composer-hint { display: none; }
 .attachment-list, .message-images { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.attachment-upload-status { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; color: #7b8a6d; font-size: 12px; }
+.attachment-upload-status > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-upload-status progress { width: 70px; height: 5px; accent-color: #6c855b; }
+.attachment-upload-status button { flex-shrink: 0; border: 0; background: none; color: inherit; padding: 6px; }
 .attachment { position: relative; width: 76px; height: 76px; }
 .attachment img { width: 100%; height: 100%; object-fit: cover; border-radius: 7px; border: 1px solid var(--line); }
 .attachment button { position: absolute; top: 1px; right: 1px; background: #fff; border: 1px solid var(--line); border-radius: 50%; width: 24px; height: 24px; line-height: 1; }

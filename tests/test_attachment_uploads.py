@@ -25,7 +25,7 @@ class AttachmentUploadsCase(unittest.TestCase):
         return file, ticket
 
     def device(self, name='fixture', files=True):
-        return Client(self.url, TOKEN).request('POST', '/api/register', {'name': name, 'platform': 'fixture', 'roots': [], 'capabilities': {'codex': True, 'claude': True, 'unlimited_tasks': True, 'file_input': files, 'image_input': True}})
+        return Client(self.url, TOKEN).request('POST', '/api/register', {'name': name, 'platform': 'fixture', 'roots': [], 'capabilities': {'codex': True, 'claude': True, 'unlimited_tasks': True, 'file_input': files, 'image_input': True,'max_attachment_bytes':1024**3}})
 
     def agent(self, device, kind='codex'):
         return Client(self.url, TOKEN).request('POST', '/api/agents', {'device': device['id'], 'kind': kind, 'cwd': '/tmp', 'name': kind})
@@ -72,7 +72,7 @@ class AttachmentUploadsCase(unittest.TestCase):
 
     def test_limits_confirmation_integrity_and_old_device(self):
         c = Client(self.url, TOKEN); d = self.device(files=False); agent = self.agent(d)
-        self.denied(400, c, 'POST', '/api/attachments/uploads', {**claims(b'x'), 'size': 16*1024*1024+1})
+        self.denied(400, c, 'POST', '/api/attachments/uploads', {**claims(b'x'), 'size': 1024**3+1})
         file, ticket = self.upload()
         self.denied(409, c, 'POST', '/api/jobs', {'kind': 'prompt', 'agent': agent['id'], 'files': [file['id']]})
         d = self.device('new'); agent = self.agent(d)
@@ -88,10 +88,23 @@ class AttachmentUploadsCase(unittest.TestCase):
         self.denied(410, c, 'POST', complete, {})
         # Reserve aggregate limits without allocating large fixture objects.
         files = [self.upload(name=str(i)+'.txt')[0] for i in range(3)]
-        for f in files:self.server.database.execute('UPDATE attachments SET size=? WHERE id=?', (16*1024*1024, f['id']))
+        for f in files:self.server.database.execute('UPDATE attachments SET size=? WHERE id=?', (1024**3, f['id']))
         self.denied(413, c, 'POST', '/api/jobs', {'kind': 'prompt', 'agent': agent['id'], 'files': [f['id'] for f in files]})
         for i in range(20):c.request('POST', '/api/attachments/uploads', claims(b'x'))
         self.denied(429, c, 'POST', '/api/attachments/uploads', claims(b'x'))
+
+    def test_gigabyte_boundary_and_old_device_gate(self):
+        c=Client(self.url,TOKEN)
+        ticket=c.request('POST','/api/attachments/uploads',{**claims(b'x'),'size':1024**3})
+        self.assertGreater(ticket['expiresAt']/1000, __import__('time').time()+7100)
+        old=c.request('POST','/api/register',{'name':'old','platform':'test','roots':[], 'capabilities':{'codex':True,'file_input':True,'unlimited_tasks':True}})
+        old_agent=self.agent(old)
+        files=[self.upload(name=str(i)+'.zip')[0] for i in range(2)]
+        for f in files:self.server.database.execute('UPDATE attachments SET size=? WHERE id=?',(1024**3,f['id']))
+        self.denied(409,c,'POST','/api/jobs',{'kind':'prompt','agent':old_agent['id'],'files':[files[0]['id']]})
+        modern=self.agent(self.device('modern'))
+        job=c.request('POST','/api/jobs',{'kind':'prompt','agent':modern['id'],'files':[f['id'] for f in files]})
+        self.assertEqual(sum(f['size'] for f in job['payload']['files']),2*1024**3)
 
     def test_native_echo_matches_exact_file_manifest_and_mixed_images(self):
         c = Client(self.url, TOKEN); d = self.device(); dev = Client(self.url, d['token'])

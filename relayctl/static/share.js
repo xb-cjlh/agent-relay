@@ -110,6 +110,12 @@ async function previewSharedFile() {
   const request=new AbortController();previewRequest=request;
   const file=sharedFile,container=$('shared-file-content');
   if(!renderedFileHash)container.textContent='正在加载预览…';
+  // Large chat attachments remain direct downloads; do not allocate a GiB
+  // merely because someone opens their preview page.
+  if(file.size>16*1024*1024) {
+    container.textContent='文件较大，暂不在线预览。点击下载获取完整原文件。';
+    renderedFileHash=file.sha256;return;
+  }
   try {
     const grant=await api('file/url');if(expired||request!==previewRequest)return;
     const local=privateFile&&grant.storage==='local';

@@ -36,6 +36,7 @@ let currentUser = null;
 const attachmentDrafts = new Map();
 const imageUrls = new Map();
 let uploadingAttachments = 0;
+let attachmentUploadProgress = null;
 const attachmentUploads = new Set();
 let state = {devices:[], agents:[], jobs:[], artifacts:[]};
 let selected = sessionStorage.getItem('relay-selected') || '';
@@ -484,7 +485,8 @@ function renderHeader() {
   window.RelayVoice?.render();
   $('attach-image').disabled = sending || uploadingAttachments > 0 || !agent || readOnly || !(device?.capabilities.image_input || device?.capabilities.file_input);
   $('image-input').disabled = $('attach-image').disabled;
-  $('attach-image').title = device?.capabilities.file_input ? '添加附件（单文件最大 16 MiB，每条最多 8 个）' : device?.capabilities.image_input ? '可添加图片；发送其他文件需升级目标设备 Relay 至 0.6.9 并重启' : '请升级目标设备 Relay 至 0.6.9 并重启，以发送附件';
+  $('attach-image').title = device?.capabilities.file_input ? '添加附件（单文件最大 1 GiB，每条最多 8 个，合计 2 GiB）' : device?.capabilities.image_input ? '可添加图片；发送其他文件需升级目标设备 Relay 至 0.6.9 并重启' : '请升级目标设备 Relay 至 0.6.9 并重启，以发送附件';
+  renderUploadProgress();
   renderAttachments();
   $('stop-generation').hidden = !activeJobs.some(j => j.status === 'running');
   const queued = activeJobs.filter(j => j.status === 'queued').length;
@@ -1090,9 +1092,13 @@ async function addAttachments(files) {
   if (!device?.capabilities.file_input && list.some(file=>!RelayImages.isImage(file))) {toast('发送文件需要将目标设备 Relay 升级至 0.6.9 并重启后台进程');return;}
   uploadingAttachments++; renderHeader();
   const controller=new AbortController();attachmentUploads.add(controller);
-  const timeout=setTimeout(()=>controller.abort(),120000);
+  const updateProgress=(name,stage,progress)=>{
+    if(account!==generation)return;
+    attachmentUploadProgress={id,name,stage,progress};renderUploadProgress();
+  };
   try {
     for (const file of list) {
+      updateProgress(file.name,'校验中',0);
       let image=RelayImages.isImage(file),prepared;
       if (image) {
         try {prepared=await RelayImages.prepare(file,controller.signal);}
@@ -1102,22 +1108,38 @@ async function addAttachments(files) {
           image=false;
         }
       }
-      if (!image) prepared=await RelayImages.prepareFile(file,controller.signal);
+      if (!image) {
+        const limit=device?.capabilities.max_attachment_bytes || 16*1024*1024;
+        if(file.size>RelayImages.maxFileBytes)throw new Error('单个文件最大 1 GiB');
+        if(file.size>limit)throw new Error('发送大附件需要目标设备 Relay CLI 0.7.9+，请升级并重启守护进程');
+        if((attachmentDrafts.get(id)||[]).reduce((sum,item)=>sum+item.size,0)+file.size>RelayImages.maxTotalBytes)throw new Error('每条消息的附件合计最大 2 GiB');
+        prepared=await RelayImages.prepareFile(file,controller.signal,p=>updateProgress(file.name,'校验中',p));
+      }
       if(account!==generation) return;
       const current=attachmentDrafts.get(id)||[],images=current.filter(isImageAttachment);
       if(image && images.length>=4)throw new Error('每条消息最多 4 张图片');
       if(image && images.reduce((sum,item)=>sum+item.size,0)+prepared.size>12*1024*1024)throw new Error('每条消息的图片合计最大 12 MiB');
-      if(current.reduce((sum,item)=>sum+item.size,0)+prepared.size>32*1024*1024)throw new Error('每条消息的附件合计最大 32 MiB');
+      const totalLimit=device?.capabilities.max_attachment_bytes>16*1024*1024?RelayImages.maxTotalBytes:32*1024*1024;
+      if(current.reduce((sum,item)=>sum+item.size,0)+prepared.size>totalLimit)throw new Error('附件总量超限：新版设备每条最大 2 GiB，旧版设备最大 32 MiB，请升级目标设备');
+      updateProgress(file.name,'上传中',0);
       const attachment=await RelayImages.upload(prepared,async(path,body)=>{
         if(account!==generation)throw new DOMException('账号已退出','AbortError');
         return api(path,body);
-      },controller.signal,image?'images':'attachments');
+      },controller.signal,image?'images':'attachments',p=>updateProgress(file.name,'上传中',p));
       if(account!==generation) return;
       attachmentDrafts.set(id,[...current,attachment]);renderAttachments();
     }
   } catch(error) {if(account===generation)toast(error.name==='AbortError'?'附件上传已取消或超时，请重试':error.message);}
-  finally {clearTimeout(timeout);attachmentUploads.delete(controller);uploadingAttachments--;renderHeader();}
+  finally {attachmentUploads.delete(controller);uploadingAttachments--;if(account===generation)attachmentUploadProgress=null;renderHeader();}
 }
+function renderUploadProgress() {
+  const row=$('attachment-upload-status'),progress=attachmentUploadProgress;
+  row.hidden=!progress||progress.id!==selected;
+  if(row.hidden)return;
+  $('attachment-upload-label').textContent=`${progress.name} · ${progress.stage} ${Math.round(progress.progress*100)}%`;
+  $('attachment-upload-meter').value=progress.progress;
+}
+$('cancel-attachment-upload').addEventListener('click',()=>{for(const controller of attachmentUploads)controller.abort();});
 let attachmentViewportHeight=null;
 $('image-input').addEventListener('click',event=>{
   if($('image-input').disabled||!signedIn||!selected){event.preventDefault();return;}

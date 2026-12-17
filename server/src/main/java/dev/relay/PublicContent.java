@@ -19,7 +19,7 @@ final class PublicContent {
     private static final Set<String> CACHEABLE_ASSETS = Set.of("/view-cache.js","/state-stream.js","/conversation-stream.js","/app.js","/voice-input.js","/notifications.js","/manifest.webmanifest","/icons/relay-192.png","/icons/relay-512.png","/diagrams.js","/diagram-renderer.js","/diagram.css","/vendor/mermaid.min.js","/file-cache.js","/file-preview.js","/file-text.js","/account.js","/image-upload.js","/style.css","/favicon.svg","/docs.js","/docs.css","/vendor/spark-md5.min.js","/vendor/markdown-it.min.js");
     static boolean mermaidModule(String path) { return path.matches("/vendor/mermaid-12\\.3\\.0/(mermaid\\.esm\\.min\\.mjs|relay-common-v1\\.mjs|chunks/mermaid\\.esm\\.min/[a-zA-Z0-9_-]+\\.mjs)"); }
     static boolean mathAsset(String path) { return path.matches("/vendor/(katex-0\\.19\\.1/(katex\\.min\\.(js|css)|LICENSE|fonts/KaTeX_[a-zA-Z0-9_-]+\\.(woff2?|ttf))|markdown-it-texmath(-1\\.0\\.0\\.js|\\.LICENSE))"); }
-    static boolean cacheableAsset(String path) { return path.equals("/tool-activity.js") || CACHEABLE_ASSETS.contains(path) || mermaidModule(path) || mathAsset(path) || path.equals("/math.js") || path.equals("/math.css"); }
+    static boolean cacheableAsset(String path) { return path.equals("/file-hash-worker.js") || path.equals("/vendor/js-sha256-0.11.1.min.js") || path.equals("/tool-activity.js") || CACHEABLE_ASSETS.contains(path) || mermaidModule(path) || mathAsset(path) || path.equals("/math.js") || path.equals("/math.css"); }
     private final Path downloads;
     private final DesktopDownloads desktop;
     private final PublicOrigin origin;
@@ -60,6 +60,8 @@ final class PublicContent {
             Map.entry("/file-preview.js","static/file-preview.js"), Map.entry("/file-text.js","static/file-text.js"),
             Map.entry("/file-cache.js","static/file-cache.js"),
             Map.entry("/image-upload.js","static/image-upload.js"),
+            Map.entry("/file-hash-worker.js","static/file-hash-worker.js"),
+            Map.entry("/vendor/js-sha256-0.11.1.min.js","static/vendor/js-sha256-0.11.1.min.js"),
             Map.entry("/vendor/spark-md5.min.js","static/vendor/spark-md5.min.js"),
             Map.entry("/vendor/spark-md5.LICENSE","static/vendor/spark-md5.LICENSE"),
             Map.entry("/vendor/markdown-it.min.js","static/vendor/markdown-it.min.js"),

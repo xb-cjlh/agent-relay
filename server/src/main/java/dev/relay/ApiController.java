@@ -132,7 +132,7 @@ final class ApiController {
                 double total=0;
                 for(Object value:attachments)total+=number(object(value).get("size"));
                 for(Object value:uploadedFiles)total+=number(object(value).get("size"));
-                if(total>AttachmentStore.MAX_TOTAL)throw new ApiException(413,"每条消息的附件合计最大 32 MiB");
+                if(total>files.totalLimit(device))throw new ApiException(413,"附件总量超限：新版设备每条最大 2 GiB，旧版设备最大 32 MiB，请升级目标设备");
             }
             result=store.createJob(body,attachments,uploadedFiles);
         }

@@ -355,7 +355,7 @@ RELAY_CLAUDE_TEST=1 go test -race ./internal/relay -run TestClaudePermissionsAga
 
 接入参考：[Codex non-interactive](https://developers.openai.com/codex/noninteractive/)、[Claude Code programmatic usage](https://code.claude.com/docs/en/headless)。执行参数也已使用本机 CLI 帮助核对。
 
-网页会话支持任意文件附件：可选择、粘贴或拖入 PDF、Office、压缩包、文本等文件；每条最多 8 个附件（图片最多 4 张），普通文件最大 16 MiB，合计最大 32 MiB。普通文件经 OSS 直传及直连下载，在目标设备持久保留，通过本地路径供 Codex / Claude 读取；发送文件需要目标设备 CLI 0.6.9 并重启。图片继续支持选择、粘贴和拖入，可预览、移除并随消息保留；Codex 与 Claude Code 接收原生图片输入。浏览器先将图片长边限制为 2048 像素、压缩到每张不超过 1 MiB，保留较小的 PNG；通过 OSS V4 预签名 PUT 直传私有桶，服务端核验确认后登记。页面预览与原图查看经账号鉴权后，使用 5 分钟有效的 GET 签名直接读取 OSS，图片内容不经过 Relay；刷新或重新打开时取得新签名。每条最多 4 张，服务端和设备端保留单张 5 MiB、合计 12 MiB 的校验上限，目标设备需 CLI 0.5 或更新版本。详见 [OSS 图片上传与预览](docs/images.md)。手机布局使用至少 16px 的输入字号与 visualViewport 高度，适应 Safari 软键盘，保留浏览器缩放功能。完整注册、SMTP 和安装步骤见 [安装文档](docs/install.md)。
+网页会话支持任意文件附件：可选择、粘贴或拖入 PDF、Office、压缩包、文本等文件；每条最多 8 个附件（图片最多 4 张），普通文件最大 1 GiB，合计最大 2 GiB。普通文件经 OSS 直传及直连下载，在目标设备持久保留，通过本地路径供 Codex / Claude 读取；发送大于 16 MiB 的文件需要目标设备 CLI 0.7.9+ 并重启。浏览器在后台分块校验，设备端流式落盘并验证 SHA-256；大附件经 OSS 直接下载，超过 16 MiB 不自动加载在线预览。图片继续支持选择、粘贴和拖入，可预览、移除并随消息保留；Codex 与 Claude Code 接收原生图片输入。浏览器先将图片长边限制为 2048 像素、压缩到每张不超过 1 MiB，保留较小的 PNG；通过 OSS V4 预签名 PUT 直传私有桶，服务端核验确认后登记。页面预览与原图查看经账号鉴权后，使用 5 分钟有效的 GET 签名直接读取 OSS，图片内容不经过 Relay；刷新或重新打开时取得新签名。每条最多 4 张，服务端和设备端保留单张 5 MiB、合计 12 MiB 的校验上限，目标设备需 CLI 0.5 或更新版本。详见 [OSS 图片上传与预览](docs/images.md)。手机布局使用至少 16px 的输入字号与 visualViewport 高度，适应 Safari 软键盘，保留浏览器缩放功能。完整注册、SMTP 和安装步骤见 [安装文档](docs/install.md)。
 
 CLI 0.5.3 起，原图在目标设备的配置目录中持久保存，跨轮对话和后台进程重启后仍可读取；不再在单轮回复结束时删除。目前不自动清理设备原图。旧版设备需升级并重启后台进程。
 

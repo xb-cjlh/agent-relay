@@ -61,23 +61,54 @@ window.RelayImages = (() => {
     return {blob,name,mime:blob.type,size:blob.size,sha256,md5,width,height};
   }
   const isImage = file => /^image\/(png|jpeg|webp|gif|heic|heif|avif|bmp)$/i.test(file.type);
-  async function prepareFile(file,signal) {
-    check(signal);
-    if (file.size>16*1024*1024) throw new Error('单个文件最大 16 MiB');
-    const buffer=await file.arrayBuffer();
-    check(signal);
-    const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',buffer))].map(n=>n.toString(16).padStart(2,'0')).join('');
-    return {blob:file,name:file.name||'attachment',mime:'application/octet-stream',size:file.size,sha256,md5:btoa(SparkMD5.ArrayBuffer.hash(buffer,true))};
+  const maxFileBytes=1024*1024*1024, maxTotalBytes=2*maxFileBytes;
+  function hashFile(file,signal,onProgress) {
+    return new Promise((resolve,reject) => {
+      const worker=new Worker('/file-hash-worker.js');
+      const finish=(error,value) => {worker.terminate();signal?.removeEventListener('abort',cancel);error?reject(error):resolve(value);};
+      const cancel=()=>finish(new DOMException('已取消附件上传','AbortError'));
+      signal?.addEventListener('abort',cancel,{once:true});
+      worker.onmessage=({data})=>{
+        if(data.error)finish(new Error(data.error));
+        else if(data.sha256)finish(null,data);
+        else onProgress?.(data.progress);
+      };
+      worker.onerror=()=>finish(new Error('文件校验失败，请重新选择'));
+      worker.postMessage(file);
+      if(signal?.aborted)cancel();
+    });
   }
-  async function upload(prepared,api,signal,resource='images') {
+  async function prepareFile(file,signal,onProgress) {
+    check(signal);
+    if (file.size>maxFileBytes) throw new Error('单个文件最大 1 GiB');
+    const {sha256,md5}=await hashFile(file,signal,onProgress);
+    check(signal);
+    return {blob:file,name:file.name||'attachment',mime:'application/octet-stream',size:file.size,sha256,md5};
+  }
+  function directUpload(ticket,blob,signal,onProgress) {
+    return new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest();
+      const cancel=()=>xhr.abort();
+      const done=(error)=>{signal?.removeEventListener('abort',cancel);error?reject(error):resolve();};
+      xhr.open('PUT',ticket.url);xhr.timeout=2*60*60*1000;xhr.withCredentials=false;
+      for(const [key,value] of Object.entries(ticket.headers))xhr.setRequestHeader(key,value);
+      xhr.upload.onprogress=event=>{if(event.lengthComputable)onProgress?.(event.loaded/event.total);};
+      xhr.onload=()=>done(xhr.status>=200&&xhr.status<300?null:new Error(`附件直传失败 (${xhr.status})`));
+      xhr.onerror=()=>done(new Error('附件直传失败，请检查网络后重试'));
+      xhr.ontimeout=()=>done(new Error('附件上传超时，请重试'));
+      xhr.onabort=()=>done(new DOMException('已取消附件上传','AbortError'));
+      signal?.addEventListener('abort',cancel,{once:true});
+      xhr.send(blob);if(signal?.aborted)cancel();
+    });
+  }
+  async function upload(prepared,api,signal,resource='images',onProgress) {
     check(signal);
     const {blob,name,mime,size,sha256,md5}=prepared;
     const ticket=await api(resource+'/uploads',{name,mime,size,sha256,md5});
     check(signal);
     let putError;
     try {
-      const response=await fetch(ticket.url,{method:'PUT',body:blob,headers:ticket.headers,credentials:'omit',mode:'cors',redirect:'error',referrerPolicy:'no-referrer',signal});
-      if (!response.ok) throw new Error(`附件直传失败 (${response.status})`);
+      await directUpload(ticket,blob,signal,onProgress);
     } catch(error) { putError=error; }
     check(signal);
     // Confirm even after a lost PUT response. Completion is idempotent.
@@ -90,5 +121,5 @@ window.RelayImages = (() => {
       }
     }
   }
-  return {prepare,prepareFile,isImage,upload};
+  return {prepare,prepareFile,isImage,upload,maxFileBytes,maxTotalBytes};
 })();
